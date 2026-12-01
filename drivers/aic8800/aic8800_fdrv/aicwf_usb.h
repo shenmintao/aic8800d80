@@ -221,6 +221,10 @@ struct aic_usb_dev {
 	 * then, because rwnx_hw is assigned before the vifs exist. Cleared before the platform goes. */
 	bool platform_ready;
 	atomic_t rx_dropped_notready;
+	/* Set only after rwnx_cmd_mgr_init has initialised the command manager; the message thread
+	 * starts earlier, so a command response before then is dropped and counted. */
+	bool msg_ready;
+	atomic_t msg_dropped_notready;
 	u16 chipid;
     bool tbusy;
 };
@@ -229,6 +233,14 @@ struct aic_usb_dev {
 static inline bool aicwf_usb_platform_ready(struct aic_usb_dev *usb)
 {
 	if (!usb || !smp_load_acquire(&usb->platform_ready))
+		return false;
+	return usb->rwnx_hw != NULL;
+}
+
+/* Command responses may be delivered only once the command manager exists. */
+static inline bool aicwf_usb_msg_ready(struct aic_usb_dev *usb)
+{
+	if (!usb || !smp_load_acquire(&usb->msg_ready))
 		return false;
 	return usb->rwnx_hw != NULL;
 }

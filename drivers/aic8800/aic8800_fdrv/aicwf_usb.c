@@ -2503,6 +2503,8 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 
     smp_store_release(&usb_dev->platform_ready, false);
     atomic_set(&usb_dev->rx_dropped_notready, 0);
+    smp_store_release(&usb_dev->msg_ready, false);
+    atomic_set(&usb_dev->msg_dropped_notready, 0);
     ret = aicwf_bus_init(0, dev);
     if (ret < 0) {
         AICWFDBG(LOGERROR, "aicwf_bus_init err %d\n", ret);
@@ -2719,8 +2721,10 @@ void aicwf_usb_exit(void)
     int retry = 5;
     AICWFDBG(LOGINFO, "%s Enter\r\n", __func__);
 
-    if (g_rwnx_plat && g_rwnx_plat->usbdev)
+    if (g_rwnx_plat && g_rwnx_plat->usbdev) {
         smp_store_release(&g_rwnx_plat->usbdev->platform_ready, false);
+        smp_store_release(&g_rwnx_plat->usbdev->msg_ready, false);
+    }
 
     AICWFDBG(LOGDEBUG, "%s in_interrupt:%d in_softirq:%d in_atomic:%d\r\n", __func__, (int)in_interrupt(), (int)in_softirq(), (int)in_atomic());
 
