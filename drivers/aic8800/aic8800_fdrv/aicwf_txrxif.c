@@ -214,6 +214,10 @@ void aicwf_bus_deinit(struct device *dev)
 
 #ifdef AICWF_USB_SUPPORT
     usb = bus_if->bus_priv.usb;
+
+    /* Drop receive delivery before the platform goes away. */
+    smp_store_release(&usb->platform_ready, false);
+
 	aicwf_usb_cancel_all_urbs(usb);//AIDEN
 
     if(g_rwnx_plat && g_rwnx_plat->enabled){
