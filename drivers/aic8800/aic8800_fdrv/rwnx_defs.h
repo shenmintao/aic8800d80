@@ -816,6 +816,7 @@ struct rwnx_hw {
     struct mutex mutex;                         /* per-device perimeter lock */
 
     struct tasklet_struct task;
+    bool task_ready;                            /* tasklet and the TX state rwnx_task uses exist */
     struct mm_version_cfm version_cfm;          /* Lower layers versions - obtained via MM_VERSION_REQ */
 
     u32 tcp_pacing_shift;
