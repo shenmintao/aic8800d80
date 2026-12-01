@@ -220,6 +220,10 @@ void aicwf_bus_deinit(struct device *dev)
 
 #ifdef AICWF_USB_SUPPORT
     usb = bus_if->bus_priv.usb;
+
+    /* Drop receive delivery before the platform goes away. */
+    smp_store_release(&usb->platform_ready, false);
+
 	aicwf_usb_cancel_all_urbs(usb);//AIDEN
 
     /* Stop the receive thread before the platform teardown; keep rx_priv for the station teardown. */
