@@ -6205,14 +6205,26 @@ static int rwnx_cfg80211_dump_station(struct wiphy *wiphy,
     }
 #endif
 
-    list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
-        if (i < idx) {
-            i++;
-            continue;
-        }
+    if (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR)
+        return -EINVAL;
+    else if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_STATION) ||
+             (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_CLIENT)) {
+        if (idx == 0 && rwnx_vif->up && rwnx_vif->sta.ap)
+            sta = rwnx_vif->sta.ap;
+    } else {
+        spin_lock_bh(&rwnx_vif->rwnx_hw->cb_lock);
+        list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
+            if (!sta_iter->valid)
+                continue;
+            if (i < idx) {
+                i++;
+                continue;
+            }
 
-        sta = sta_iter;
-        break;
+            sta = sta_iter;
+            break;
+        }
+        spin_unlock_bh(&rwnx_vif->rwnx_hw->cb_lock);
     }
 
     if (sta == NULL)
