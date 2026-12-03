@@ -29,6 +29,11 @@ int rwnx_init_aic(struct rwnx_hw *rwnx_hw)
 	aicwf_usb_host_init(&(rwnx_hw->usb_env), NULL, NULL, rwnx_hw);
 #endif
     rwnx_cmd_mgr_init(rwnx_hw->cmd_mgr);
+#ifndef AICWF_SDIO_SUPPORT
+    /* The message thread starts before this; let command responses through now, because the rest
+     * of rwnx_platform_init sends its commands (and waits for them) only after this point. */
+    smp_store_release(&rwnx_hw->usbdev->msg_ready, true);
+#endif
 
 	testmode = get_testmode();
 	memset(aic_fw_path, 0, 200);

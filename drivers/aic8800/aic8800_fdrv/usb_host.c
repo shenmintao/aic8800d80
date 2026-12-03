@@ -143,6 +143,9 @@ int aicwf_rwnx_usb_platform_init(struct aic_usb_dev *usbdev)
     rwnx_plat->usbdev = usbdev;
 
     ret = rwnx_platform_init(rwnx_plat, &drvdata);
+    /* rwnx_hw and its vifs exist only once rwnx_platform_init has returned 0. */
+    if (ret == 0)
+        smp_store_release(&usbdev->platform_ready, true);
 #if 0
     pci_set_drvdata(pci_dev, drvdata);
 
