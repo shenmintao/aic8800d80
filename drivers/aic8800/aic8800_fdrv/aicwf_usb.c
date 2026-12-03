@@ -1614,17 +1614,17 @@ static void aicwf_usb_state_change(struct aic_usb_dev *usb_dev, int state)
 {
     int old_state;
 
-    if (usb_dev->state == state)
+    if (READ_ONCE(usb_dev->state) == state)
         return;
 
-    old_state = usb_dev->state;
-    usb_dev->state = state;
+    old_state = READ_ONCE(usb_dev->state);
+    WRITE_ONCE(usb_dev->state, state);
 
     if (state == USB_DOWN_ST) {
-        usb_dev->bus_if->state = BUS_DOWN_ST;
+        WRITE_ONCE(usb_dev->bus_if->state, BUS_DOWN_ST);
     }
     if (state == USB_UP_ST) {
-        usb_dev->bus_if->state = BUS_UP_ST;
+        WRITE_ONCE(usb_dev->bus_if->state, BUS_UP_ST);
     }
 }
 
@@ -2747,7 +2747,19 @@ void aicwf_usb_exit(void)
 
 #if 1
     if(g_rwnx_plat && g_rwnx_plat->enabled){
-        rwnx_platform_deinit(g_rwnx_plat->usbdev->rwnx_hw);
+        struct aic_usb_dev *usb = g_rwnx_plat->usbdev;
+
+        /* Stop the RX thread before the platform teardown; release rx_priv after it. */
+        aicwf_bus_stop(usb->bus_if);
+        aicwf_usb_cancel_all_urbs(usb);
+        if (usb->rx_priv)
+            aicwf_rx_stop(usb->rx_priv);
+        rwnx_platform_deinit(usb->rwnx_hw);
+        /* Release rx_priv after the platform teardown has walked the reorder list. */
+        if (usb->rx_priv) {
+            aicwf_rx_release(usb->rx_priv);
+            usb->rx_priv = NULL;
+        }
     }
 #endif
 
