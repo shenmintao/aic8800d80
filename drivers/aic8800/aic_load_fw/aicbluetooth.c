@@ -1,4 +1,5 @@
 #include <linux/version.h>
+#include <linux/fs_struct.h>
 #include <linux/vmalloc.h>
 #include "aicbluetooth_cmds.h"
 #include "aicwf_usb.h"
@@ -6,9 +7,7 @@
 #include "md5.h"
 #include "aicbluetooth.h"
 #include "aicwf_debug.h"
-#ifdef CONFIG_USE_FW_REQUEST
 #include <linux/firmware.h>
-#endif
 
 //Parser state
 #define INIT 0
@@ -249,10 +248,52 @@ void aic_bt_platform_deinit(struct aic_usb_dev *usbdev)
 #define MD5(x) x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15]
 #define MD5PINRT "file md5:%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\r\n"
 
-static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *device)
+static int aic_request_firmware(const struct firmware **fw, const char *name,
+                               struct device *device)
 {
+#if defined(CONFIG_PLATFORM_UBUNTU) && defined(AICWF_USB_SUPPORT)
+    struct aicwf_bus *bus = device ? dev_get_drvdata(device) : NULL;
+    struct aic_usb_dev *usbdev = bus ? bus->bus_priv.usb : NULL;
+    const char *dir = NULL;
+    char path[256];
+    int ret;
 
-#ifdef CONFIG_USE_FW_REQUEST
+    if (usbdev) {
+        switch (usbdev->chipid) {
+        case PRODUCT_ID_AIC8800:
+        case PRODUCT_ID_AIC8801:
+            dir = "aic8800";
+            break;
+        case PRODUCT_ID_AIC8800DC:
+        case PRODUCT_ID_AIC8800DW:
+            dir = "aic8800DC";
+            break;
+        case PRODUCT_ID_AIC8800D80:
+        case PRODUCT_ID_AIC8800D81:
+            dir = "aic8800D80";
+            break;
+        case PRODUCT_ID_AIC8800D80X2:
+        case PRODUCT_ID_AIC8800D81X2:
+        case PRODUCT_ID_AIC8800D89X2:
+        case PRODUCT_ID_AIC8800D40X2:
+            dir = "aic8800D80X2";
+            break;
+        }
+    }
+    if (dir) {
+        if (snprintf(path, sizeof(path), "%s/%s", dir, name) >= sizeof(path))
+            return -ENAMETOOLONG;
+        ret = request_firmware(fw, path, device);
+        /* Keep flat firmware layouts, without hiding other load errors. */
+        if (ret != -ENOENT)
+            return ret;
+    }
+#endif
+    return request_firmware(fw, name, device);
+}
+
+static int aic_load_firmware_request(u32 ** fw_buf, const char *name, struct device *device)
+{
 	const struct firmware *fw = NULL;
 	u32 *dst = NULL;
 	void *buffer=NULL;
@@ -264,26 +305,27 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 	printk("%s: request firmware = %s \n", __func__ ,name);
 
 
-	ret = request_firmware(&fw, name, NULL);
+	*fw_buf = NULL;
+	ret = aic_request_firmware(&fw, name, device);
 	
 	if (ret < 0) {
 		printk("Load %s fail\n", name);
 		release_firmware(fw);
-		return -1;
+		return ret;
 	}
 	
-	size = fw->size;
-	dst = (u32 *)fw->data;
-
-	if (size <= 0) {
+	if (!fw->size || fw->size > INT_MAX) {
 		printk("wrong size of firmware file\n");
 		release_firmware(fw);
-		return -1;
+		return -EINVAL;
 	}
-
-
+	size = fw->size;
+	dst = (u32 *)fw->data;
 	buffer = vmalloc(size);
-	memset(buffer, 0, size);
+	if (!buffer) {
+		release_firmware(fw);
+		return -ENOMEM;
+	}
 	memcpy(buffer, dst, size);
 	
 	*fw_buf = buffer;
@@ -296,6 +338,12 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 	release_firmware(fw);
 	
 	return size;
+}
+
+static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *device)
+{
+#ifdef CONFIG_USE_FW_REQUEST
+	return aic_load_firmware_request(fw_buf, name, device);
 #else
     void *buffer=NULL;
     char *path=NULL;
@@ -347,17 +395,28 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 
 
     /* open the firmware file */
-    fp=filp_open(path, O_RDONLY, 0);
+#ifdef scoped_with_init_fs
+    scoped_with_init_fs() {
+        fp = filp_open(path, O_RDONLY, 0);
+    }
+#else
+    fp = filp_open(path, O_RDONLY, 0);
+#endif
     if(IS_ERR(fp) || (!fp)){
-            printk("%s: %s file failed to open\n", __func__, name);
-            if(IS_ERR(fp))
-		printk("is_Err\n");
-	if((!fp))
-		printk("null\n");
+            if (IS_ERR(fp))
+                printk("%s: %s failed to open: %ld\n", __func__, path, PTR_ERR(fp));
+            else
+                printk("%s: %s failed to open: NULL\n", __func__, path);
 	*fw_buf=NULL;
             __putname(path);
             fp=NULL;
-            return -1;
+            /*
+             * filp_open() of an absolute path can fail when the probe runs
+             * from a kernel worker (e.g. re-enumeration on Linux 7.x).
+             * Fall back to the kernel firmware loader.
+             */
+            printk("%s: falling back to request_firmware for %s\n", __func__, name);
+            return aic_load_firmware_request(fw_buf, name, device);
     }
 
     size = i_size_read(file_inode(fp));
@@ -443,7 +502,6 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 
     return size;
 #endif
-
 }
 
 int rwnx_plat_bin_fw_upload_android(struct aic_usb_dev *usbdev, u32 fw_addr,

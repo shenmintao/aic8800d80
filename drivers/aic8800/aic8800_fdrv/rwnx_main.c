@@ -1938,6 +1938,8 @@ static struct rwnx_vif *rwnx_interface_add(struct rwnx_hw *rwnx_hw,
     vif->ndev = ndev;
     vif->drv_vif_index = vif_idx;
     SET_NETDEV_DEV(ndev, wiphy_dev(vif->wdev.wiphy));
+    /* An interface added after the wiphy moved to another namespace belongs there, as cfg80211 asks. */
+    dev_net_set(ndev, wiphy_net(rwnx_hw->wiphy));
     vif->wdev.netdev = ndev;
     vif->wdev.iftype = type;
     vif->up = false;
@@ -2969,7 +2971,12 @@ static int rwnx_cfg80211_add_key(struct wiphy *wiphy,
 #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
                                                                  int link_id,
 #endif
+#if AICWF_CFG80211_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+                                 u8 key_index, enum nl80211_key_type key_type,
+                                 const u8 *mac_addr,
+#else
                                  u8 key_index, bool pairwise, const u8 *mac_addr,
+#endif
                                  struct key_params *params)
 {
     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
@@ -2983,6 +2990,10 @@ static int rwnx_cfg80211_add_key(struct wiphy *wiphy,
     u8_l cipher = 0;
     struct rwnx_sta *sta = NULL;
     struct rwnx_key *rwnx_key;
+#if AICWF_CFG80211_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+    /* Linux 7.4 passes the key type instead of a pairwise flag */
+    bool pairwise = key_type == NL80211_KEYTYPE_PAIRWISE;
+#endif
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
@@ -3094,7 +3105,12 @@ static int rwnx_cfg80211_get_key(struct wiphy *wiphy,
                                                                  int link_id,
 #endif
 
+#if AICWF_CFG80211_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+                                 u8 key_index, enum nl80211_key_type key_type,
+                                 const u8 *mac_addr,
+#else
                                  u8 key_index, bool pairwise, const u8 *mac_addr,
+#endif
                                  void *cookie,
                                  void (*callback)(void *cookie, struct key_params*))
 {
@@ -3118,7 +3134,12 @@ static int rwnx_cfg80211_del_key(struct wiphy *wiphy,
                                                                  int link_id,
 #endif
 
+#if AICWF_CFG80211_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+                                 u8 key_index, enum nl80211_key_type key_type,
+                                 const u8 *mac_addr)
+#else
                                  u8 key_index, bool pairwise, const u8 *mac_addr)
+#endif
 {
     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
 #if AICWF_CFG80211_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
@@ -6184,14 +6205,26 @@ static int rwnx_cfg80211_dump_station(struct wiphy *wiphy,
     }
 #endif
 
-    list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
-        if (i < idx) {
-            i++;
-            continue;
-        }
+    if (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR)
+        return -EINVAL;
+    else if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_STATION) ||
+             (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_CLIENT)) {
+        if (idx == 0 && rwnx_vif->up && rwnx_vif->sta.ap)
+            sta = rwnx_vif->sta.ap;
+    } else {
+        spin_lock_bh(&rwnx_vif->rwnx_hw->cb_lock);
+        list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
+            if (!sta_iter->valid)
+                continue;
+            if (i < idx) {
+                i++;
+                continue;
+            }
 
-        sta = sta_iter;
-        break;
+            sta = sta_iter;
+            break;
+        }
+        spin_unlock_bh(&rwnx_vif->rwnx_hw->cb_lock);
     }
 
     if (sta == NULL)
@@ -9744,7 +9777,11 @@ MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif
+#ifdef AICWF_USB_SUPPORT
+#include "../aicwf_firmware.h"
+#else
 MODULE_FIRMWARE(RWNX_CONFIG_FW_NAME);
+#endif
 
 MODULE_DESCRIPTION(RW_DRV_DESCRIPTION);
 MODULE_VERSION(RWNX_VERS_MOD);

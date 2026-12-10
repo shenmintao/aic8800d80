@@ -96,3 +96,4 @@ clean:
 	cd aic8800_fdrv/;make clean;cd ..
 	cd aic_zlp_quirk/;make clean;cd ..
 	rm -rf modules.order Module.symvers .modules.order.cmd .Module.symvers.cmd .tmp_versions/
+	rm -f .module-common.o ..module-common.o.cmd
