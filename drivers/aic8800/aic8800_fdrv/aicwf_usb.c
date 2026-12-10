@@ -914,11 +914,10 @@ static void aicwf_usb_msg_rx_submit_all_urb(struct aic_usb_dev *usb_dev)
             /* The buffer went back to the pool: looping would take it again, forever once the
              * device is gone (-ENODEV) while still bound. Stop, as the data path does. */
             AICWFDBG(LOGERROR, "usb msg rx refill fail:%d\n", ret);
-            /* A transient failure with no message URB in flight would leave nothing to refill
-             * the pool: retry from the work item. Bus stop kills the URBs before
-             * aicwf_usb_deinit() cancels it, so no completion can schedule it after that. */
-            if (usb_dev->msg_in_pipe && usb_dev->state == USB_UP_ST &&
-                ret != -ENODEV && ret != -ESHUTDOWN && ret != -EPERM)
+            /* Retry memory pressure in work context. A permanent submission error
+             * must stop the refill even if the USB device is still present. */
+            if (ret == -ENOMEM && usb_dev->msg_in_pipe &&
+                READ_ONCE(usb_dev->state) == USB_UP_ST)
                 schedule_work(&usb_dev->msg_rx_urb_work);
             return;
         }
@@ -1628,7 +1627,7 @@ static void aicwf_usb_state_change(struct aic_usb_dev *usb_dev, int state)
         return;
 
     old_state = usb_dev->state;
-    usb_dev->state = state;
+    WRITE_ONCE(usb_dev->state, state);
 
     if (state == USB_DOWN_ST) {
         usb_dev->bus_if->state = BUS_DOWN_ST;
@@ -1942,9 +1941,11 @@ static void aicwf_usb_cancel_all_urbs_(struct aic_usb_dev *usb_dev)
 
     usb_kill_anchored_urbs(&usb_dev->rx_submitted);
 #ifdef CONFIG_USB_MSG_IN_EP
-	if(usb_dev->msg_in_pipe){
-		usb_kill_anchored_urbs(&usb_dev->msg_rx_submitted);
-	}
+    if (usb_dev->msg_in_pipe) {
+        /* Refuse new submissions while the refill work drains during teardown. */
+        usb_poison_anchored_urbs(&usb_dev->msg_rx_submitted);
+        cancel_work_sync(&usb_dev->msg_rx_urb_work);
+    }
 #endif
 }
 
