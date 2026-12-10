@@ -870,7 +870,7 @@ static int aicwf_usb_submit_msg_rx_urb(struct aic_usb_dev *usb_dev,
     skb = __dev_alloc_skb(AICWF_USB_MSG_MAX_PKT_SIZE, GFP_ATOMIC);
     if (!skb) {
         aicwf_usb_msg_rx_buf_put(usb_dev, usb_buf);
-        return -1;
+        return -ENOMEM; /* transient: the refill is retried (aicwf_usb_msg_rx_submit_all_urb) */
     }
 
     usb_buf->skb = skb;
@@ -892,6 +892,7 @@ static int aicwf_usb_submit_msg_rx_urb(struct aic_usb_dev *usb_dev,
         aicwf_usb_msg_rx_buf_put(usb_dev, usb_buf);
 
         mdelay(100);
+        return ret;
     }
     return 0;
 }
@@ -907,10 +908,18 @@ static void aicwf_usb_msg_rx_submit_all_urb(struct aic_usb_dev *usb_dev)
     }
 
     while((usb_buf = aicwf_usb_msg_rx_buf_get(usb_dev)) != NULL) {
-        if (aicwf_usb_submit_msg_rx_urb(usb_dev, usb_buf)) {
-            AICWFDBG(LOGERROR, "usb msg rx refill fail\n");
-            if (usb_dev->state != USB_UP_ST)
-                return;
+        int ret = aicwf_usb_submit_msg_rx_urb(usb_dev, usb_buf);
+
+        if (ret) {
+            /* The buffer went back to the pool: looping would take it again, forever once the
+             * device is gone (-ENODEV) while still bound. Stop, as the data path does. */
+            AICWFDBG(LOGERROR, "usb msg rx refill fail:%d\n", ret);
+            /* Retry memory pressure in work context. A permanent submission error
+             * must stop the refill even if the USB device is still present. */
+            if (ret == -ENOMEM && usb_dev->msg_in_pipe &&
+                READ_ONCE(usb_dev->state) == USB_UP_ST)
+                schedule_work(&usb_dev->msg_rx_urb_work);
+            return;
         }
     }
 }
@@ -1618,7 +1627,7 @@ static void aicwf_usb_state_change(struct aic_usb_dev *usb_dev, int state)
         return;
 
     old_state = usb_dev->state;
-    usb_dev->state = state;
+    WRITE_ONCE(usb_dev->state, state);
 
     if (state == USB_DOWN_ST) {
         usb_dev->bus_if->state = BUS_DOWN_ST;
@@ -1932,9 +1941,11 @@ static void aicwf_usb_cancel_all_urbs_(struct aic_usb_dev *usb_dev)
 
     usb_kill_anchored_urbs(&usb_dev->rx_submitted);
 #ifdef CONFIG_USB_MSG_IN_EP
-	if(usb_dev->msg_in_pipe){
-		usb_kill_anchored_urbs(&usb_dev->msg_rx_submitted);
-	}
+    if (usb_dev->msg_in_pipe) {
+        /* Refuse new submissions while the refill work drains during teardown. */
+        usb_poison_anchored_urbs(&usb_dev->msg_rx_submitted);
+        cancel_work_sync(&usb_dev->msg_rx_urb_work);
+    }
 #endif
 }
 
@@ -1986,6 +1997,8 @@ static void aicwf_usb_msg_rx_urb_work(struct work_struct *work)
 {
     struct aic_usb_dev *usb_dev = container_of(work, struct aic_usb_dev, msg_rx_urb_work);
 
+    /* Scheduled only to retry a failed refill: pace it, as a failure that persists requeues it. */
+    msleep(100);
     aicwf_usb_msg_rx_submit_all_urb(usb_dev);
 }
 #endif
