@@ -1,4 +1,5 @@
 #include <linux/version.h>
+#include <linux/fs_struct.h>
 #include <linux/vmalloc.h>
 #include "aicbluetooth_cmds.h"
 #include "aicwf_usb.h"
@@ -394,13 +395,18 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 
 
     /* open the firmware file */
-    fp=filp_open(path, O_RDONLY, 0);
+#ifdef scoped_with_init_fs
+    scoped_with_init_fs() {
+        fp = filp_open(path, O_RDONLY, 0);
+    }
+#else
+    fp = filp_open(path, O_RDONLY, 0);
+#endif
     if(IS_ERR(fp) || (!fp)){
-            printk("%s: %s file failed to open\n", __func__, name);
-            if(IS_ERR(fp))
-		printk("is_Err\n");
-	if((!fp))
-		printk("null\n");
+            if (IS_ERR(fp))
+                printk("%s: %s failed to open: %ld\n", __func__, path, PTR_ERR(fp));
+            else
+                printk("%s: %s failed to open: NULL\n", __func__, path);
 	*fw_buf=NULL;
             __putname(path);
             fp=NULL;
