@@ -116,6 +116,18 @@ cleanup_legacy_bluetooth_config() {{ echo LEGACY_CLEANUP; }}
         self.assertNotIn("MKINITCPIO", result.stdout)
         self.assertIn("Initramfs refreshed successfully.", result.stdout)
 
+    def test_limine_mkinitcpio_reported_failure_is_logged(self):
+        stubs = (
+            "limine-mkinitcpio() { echo 'ERROR: mkinitcpio failed for kernel test, skipping.' >&2; return 0; }\n"
+            "PATH=/nonexistent"
+        )
+        after = '\nwhile IFS= read -r line; do echo "$line"; done < "$LOG_FILE"'
+        result = self.run_installer_function("refresh_initramfs", stubs=stubs, after=after)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("limine-mkinitcpio failed", result.stdout)
+        self.assertIn("mkinitcpio failed for kernel test", result.stdout)
+        self.assertNotIn("Initramfs refreshed successfully.", result.stdout)
+
     def test_pacman_uses_existing_database(self):
         result = self.run_installer_function(
             "install_dependencies", 'pacman() { echo "PACMAN $*"; }', " pacman",

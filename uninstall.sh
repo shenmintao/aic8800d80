@@ -199,7 +199,10 @@ elif command -v dracut > /dev/null 2>&1; then
     fi
 elif command -v limine-mkinitcpio > /dev/null 2>&1; then
     # Limine UKI setups: see refresh_initramfs() in install.sh.
-    if ! run limine-mkinitcpio < /dev/null; then
+    limine_status=0
+    limine_output=$(run limine-mkinitcpio < /dev/null 2>&1) || limine_status=$?
+    printf '%s\n' "$limine_output"
+    if [ "$limine_status" -ne 0 ] || [[ "$limine_output" == *"mkinitcpio failed for kernel "* ]]; then
         echo "    limine-mkinitcpio failed; retry 'sudo limine-mkinitcpio'" >&2
         exit_status=1
     fi
