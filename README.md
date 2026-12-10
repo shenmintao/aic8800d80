@@ -37,6 +37,16 @@ reports Wi-Fi and Bluetooth audio working on one generic AX902 adapter
 configuration uses the matched `legacy-mcu1` driver and firmware with the
 kernel's standard `btusb`; it is not a guarantee for other hardware revisions.
 
+On Proxmox VE (Debian 13), a user tested a generic AIC8800M80 adapter
+(`chip_id=7`, `chip_mcu_id=1`, `product_id=0x8820`) with `legacy-mcu1`
+at `04a6ee9` and its bundled firmware. On Linux `7.0.14-30-pve`, the
+adapter switched automatically from `a69c:5721` to `a69c:8d80`, then
+enumerated as `a69c:8d81` after firmware upload. It scanned both Wi-Fi bands
+and exposed a Bluetooth controller through `btusb` with `aic_zlp_quirk`.
+The user also verified a DKMS rebuild for `7.0.14-32-pve`.
+[Issue #171](https://github.com/shenmintao/aic8800d80/issues/171) reports the
+tested hardware and configuration.
+
 The same driver supports Wi-Fi-only adapters and Wi-Fi/Bluetooth combo
 adapters. On combo devices, `aic_load_fw` uploads the AIC firmware and the
 standard Linux `btusb` driver handles the Bluetooth HCI interface. The obsolete
