@@ -98,6 +98,15 @@ class UninstallTests(unittest.TestCase):
         self.assertIn("limine-mkinitcpio ", calls)
         self.assertNotIn("mkinitcpio -P", calls)
 
+    def test_limine_mkinitcpio_reported_failure_returns_failure(self):
+        for name in ("update-initramfs", "dracut"):
+            (self.stubs / name).unlink()
+        self.stub("limine-mkinitcpio", "echo 'ERROR: mkinitcpio failed for kernel test, skipping.' >&2\nexit 0")
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("mkinitcpio failed for kernel test", result.stdout)
+        self.assertIn("limine-mkinitcpio failed; retry", result.stderr)
+
     def test_initramfs_failure_returns_failure_with_retry_guidance(self):
         tools = ("update-initramfs", "dracut", "mkinitcpio")
         for index, tool in enumerate(tools):
