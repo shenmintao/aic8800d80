@@ -3810,6 +3810,7 @@ int rwnx_send_sm_connect_req(struct rwnx_hw *rwnx_hw,
     else
         goto invalid_param;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0) || defined(CONFIG_WPA3_FOR_OLD_KERNEL)
     /*
      * Connect-API drivers get SAE (WPA3) requests from wpa_supplicant as
      * auth_type OPEN/AUTOMATIC + an SAE AKM + CONNECT_REQ_EXTERNAL_AUTH_SUPPORT.
@@ -3819,14 +3820,14 @@ int rwnx_send_sm_connect_req(struct rwnx_hw *rwnx_hw,
     if (req->auth_type == WLAN_AUTH_OPEN &&
         (sme->flags & CONNECT_REQ_EXTERNAL_AUTH_SUPPORT)) {
         for (i = 0; i < sme->crypto.n_akm_suites; i++) {
-            if (sme->crypto.akm_suites[i] == WLAN_AKM_SUITE_SAE ||
-                sme->crypto.akm_suites[i] == WLAN_AKM_SUITE_FT_OVER_SAE) {
+            if (sme->crypto.akm_suites[i] == WLAN_AKM_SUITE_SAE) {
                 req->auth_type = WLAN_AUTH_SAE;
                 AICWFDBG(LOGINFO, "%s: SAE AKM with external auth, using auth_type SAE\r\n", __func__);
                 break;
             }
         }
     }
+#endif
 
     /* Set UAPSD queues */
     req->uapsd_queues = rwnx_mod_params.uapsd_queues;
