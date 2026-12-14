@@ -206,6 +206,25 @@ If the device is still not active, check the kernel logs for any errors related 
 sudo dmesg
 ```
 
+#### `probe ... failed with error -32` after a reboot
+
+If Wi-Fi was working but a later boot fails with:
+
+```text
+usb_err:<aicwf_usb_probe,1802>: failed with errno -32
+aic_load_fw 1-8:1.0: probe with driver aic_load_fw failed with error -32
+```
+
+then the adapter was most likely left powered in Wi-Fi mode by a warm reboot,
+so firmware upload never starts. `-32` (`EPIPE`) here is a device power state
+problem, not a build problem: **unplug the adapter, wait about 20 seconds and
+plug it back in**. See [issue #161](https://github.com/shenmintao/aic8800d80/issues/161).
+
+This is distinct from `failed with error -1` or a firmware upload timeout at
+`0x170400`, which indicate that the firmware under `/lib/firmware` does not match
+this branch - rerun `sudo ./install.sh` from a clean checkout and reboot, as
+noted at the top of this file.
+
 ### Bluetooth on Combo Adapters
 
 Bluetooth support does not require a separate AIC transport module. After
