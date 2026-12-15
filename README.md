@@ -47,6 +47,12 @@ The user also verified a DKMS rebuild for `7.0.14-32-pve`.
 [Issue #171](https://github.com/shenmintao/aic8800d80/issues/171) reports the
 tested hardware and configuration.
 
+In [issue #180](https://github.com/shenmintao/aic8800d80/issues/180), a user
+also confirmed a Wi-Fi-only `a69c:8d80` adapter (`chip_id=7`, `chip_mcu_id=1`,
+2 bulk endpoints) working on Ubuntu 24.04.4 with kernel `7.0.0-44-generic`
+and `legacy-mcu1` at `7eb188d` (enumerating as `a69c:8d81` after a cold
+power cycle).
+
 The same driver supports Wi-Fi-only adapters and Wi-Fi/Bluetooth combo
 adapters. On combo devices, `aic_load_fw` uploads the AIC firmware and the
 standard Linux `btusb` driver handles the Bluetooth HCI interface. The obsolete
