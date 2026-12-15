@@ -221,6 +221,8 @@ fi
             "AIC8800_AKMODS_PKI_CERT": str(self.root / "etc/pki/akmods/certs/public_key.der"),
             "AIC8800_SYS_MODULE_DIR": str(self.root / "sys/module"),
             "AIC8800_EFI_VARS_DIR": str(self.root / "sys/firmware/efi/efivars"),
+            "AIC8800_KERNELS_DIR": str(self.root / "usr/src/kernels"),
+            "AIC8800_MODULES_DIR": str(self.root / "lib/modules"),
         }
         return subprocess.run(
             ["bash", str(SCRIPT), *args],

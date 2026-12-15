@@ -19,6 +19,8 @@ readonly AKMODS_CACHE_DIR="${AIC8800_AKMODS_CACHE_DIR:-/var/cache/akmods/aic8800
 readonly AKMODS_PKI_CERT="${AIC8800_AKMODS_PKI_CERT:-/etc/pki/akmods/certs/public_key.der}"
 readonly SYS_MODULE_DIR="${AIC8800_SYS_MODULE_DIR:-/sys/module}"
 readonly EFI_VARS_DIR="${AIC8800_EFI_VARS_DIR:-/sys/firmware/efi/efivars}"
+readonly KERNELS_DIR="${AIC8800_KERNELS_DIR:-/usr/src/kernels}"
+readonly MODULES_DIR="${AIC8800_MODULES_DIR:-/lib/modules}"
 readonly -a DRIVER_MODULES=(aic8800_fdrv aic_load_fw aic_zlp_quirk)
 readonly -a UNLOAD_ORDER=(aic8800_fdrv aic_zlp_quirk aic_load_fw)
 WORK_DIR=""
@@ -112,8 +114,8 @@ check_dkms_conflict() {
     fi
     local mod
     for mod in "${DRIVER_MODULES[@]}"; do
-        if compgen -G "/lib/modules/${kver}/updates/dkms/${mod}.ko*" >/dev/null; then
-            die "DKMS module found under /lib/modules/${kver}/updates/dkms/${mod}.ko*. Run 'sudo ./uninstall.sh' first."
+        if compgen -G "${MODULES_DIR}/${kver}/updates/dkms/${mod}.ko*" >/dev/null; then
+            die "DKMS module found under ${MODULES_DIR}/${kver}/updates/dkms/${mod}.ko*. Run 'sudo ./uninstall.sh' first."
         fi
     done
 }
@@ -141,7 +143,7 @@ ensure_install_dependencies() {
     command -v usb_modeswitch >/dev/null 2>&1 || missing_pkgs+=(usb_modeswitch)
     command -v eject >/dev/null 2>&1 || missing_pkgs+=(util-linux)
 
-    if [ ! -r "/usr/src/kernels/${kver}/Makefile" ] && [ ! -r "/lib/modules/${kver}/build/Makefile" ]; then
+    if [ ! -r "${KERNELS_DIR}/${kver}/Makefile" ] && [ ! -r "${MODULES_DIR}/${kver}/build/Makefile" ]; then
         missing_pkgs+=("kernel-devel-uname-r == ${kver}")
     fi
 
