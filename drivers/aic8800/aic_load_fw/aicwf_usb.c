@@ -1794,7 +1794,8 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 
 out_free_bus:
 	aicwf_bus_deinit(dev);
-	aicwf_rx_deinit(usb_dev->rx_priv);
+	if (usb_dev->rx_priv)
+		aicwf_rx_deinit(usb_dev->rx_priv);
     kfree(bus_if);
 out_free_usb:
     aicwf_usb_deinit(usb_dev);
