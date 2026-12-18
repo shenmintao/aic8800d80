@@ -73,6 +73,12 @@ ifneq ($(LLVM),)
 KBUILD_EXTRA_ARGS += LLVM=$(LLVM)
 endif
 
+ifdef DEBUG
+ccflags-y += "-g -O0 -DDEBUG"
+else
+ccflags-y += "-O2 -DNDEBUG"
+endif
+
 all: modules
 modules:
 	make -C $(KDIR) M=$(PWD) ARCH=$(ARCH) CROSS_COMPILE=$(CROSS_COMPILE) $(KBUILD_EXTRA_ARGS) modules
