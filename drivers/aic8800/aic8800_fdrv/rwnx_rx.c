@@ -2270,6 +2270,15 @@ u8 rwnx_rxdataind_aicwf(struct rwnx_hw *rwnx_hw, void *hostid, void *rx_priv)
 	struct rwnx_vif *vif_itr = NULL;
 	struct rwnx_sta *cur_sta;
 #endif
+#if defined(AICWF_USB_SUPPORT)
+    /* Deliver data and management only once the platform and its vifs exist; command responses
+     * (USB_TYPE_CFG_CMD_RSP -> rwnx_rx_handle_msg) are not gated, so init still completes. */
+    if (rwnx_hw && rwnx_hw->usbdev && !aicwf_usb_platform_ready(rwnx_hw->usbdev)) {
+        atomic_inc(&rwnx_hw->usbdev->rx_dropped_notready);
+        dev_kfree_skb(skb);
+        return 0;
+    }
+#endif
     REG_SW_SET_PROFILING(rwnx_hw, SW_PROF_RWNXDATAIND);
     hw_rxhdr = (struct hw_rxhdr *)skb->data;
 

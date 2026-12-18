@@ -9137,6 +9137,11 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     rwnx_hw->wiphy = wiphy;
     rwnx_hw->plat = rwnx_plat;
     rwnx_hw->dev = rwnx_platform_get_dev(rwnx_plat);
+    /* The receive path can deliver a firmware indication as soon as rwnx_hw is published below;
+     * initialise the TX bottom half first so an indication cannot schedule an uninitialised
+     * tasklet. rwnx_task returns until task_ready, set once the TX queues and tx_lock exist. */
+    rwnx_hw->task_ready = false;
+    tasklet_init(&rwnx_hw->task, rwnx_task, (unsigned long)rwnx_hw);
 #ifdef AICWF_SDIO_SUPPORT
     rwnx_hw->sdiodev = rwnx_plat->sdiodev;
     rwnx_plat->sdiodev->rwnx_hw = rwnx_hw;
@@ -9224,6 +9229,8 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     mutex_init(&rwnx_hw->mutex);
     mutex_init(&rwnx_hw->dbgdump_elem.mutex);
     spin_lock_init(&rwnx_hw->tx_lock);
+    /* The TX queues, mu_group and tx_lock now exist; rwnx_task may process the queues. */
+    smp_store_release(&rwnx_hw->task_ready, true);
     spin_lock_init(&rwnx_hw->cb_lock);
 
 	INIT_WORK(&rwnx_hw->apmStalossWork, apm_staloss_work_process);
@@ -9376,8 +9383,6 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     wiphy->max_match_sets = SCAN_SSID_MAX;//16;
     wiphy->max_sched_scan_ie_len = 2048;
 #endif//CONFIG_SCHED_SCAN
-
-    tasklet_init(&rwnx_hw->task, rwnx_task, (unsigned long)rwnx_hw);
 
 	//init ic rf
 	if((ret = rwnx_ic_rf_init(rwnx_hw))){
