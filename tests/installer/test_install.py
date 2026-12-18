@@ -41,6 +41,7 @@ class InstallerTests(unittest.TestCase):
             functions.append(match.group())
         script = "\n".join(functions)
         script = script.replace("/lib/firmware", str(self.firmware))
+        script = script.replace("/usr/lib/modules", str(self.root / "modules"))
         script = script.replace("/sys/firmware/efi", str(self.root / "efi"))
         script = script.replace("/sys/bus/usb/devices", str(self.root / "usb"))
         # Keep the udev rules directories inside the temporary root too.
@@ -109,6 +110,32 @@ cleanup_legacy_bluetooth_config() {{ echo LEGACY_CLEANUP; }}
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = [line for line in result.stdout.splitlines() if line.startswith("PACMAN ")]
         self.assertEqual(calls, ["PACMAN -S --needed --noconfirm dkms base-devel mokutil util-linux usb_modeswitch"])
+
+    def run_pacman_headers(self, pkgbase):
+        path = self.root / "modules" / "test-kernel" / "pkgbase"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if pkgbase is not None:
+            path.write_text(pkgbase)
+        result = self.run_installer_function(
+            "install_kernel_headers",
+            'uname() { echo test-kernel; }\npacman() { echo "PACMAN $*"; }', " pacman",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_pacman_headers_follow_running_kernel_pkgbase(self):
+        for package in ("linux", "linux-lts", "linux-cachyos"):
+            with self.subTest(package=package):
+                output = self.run_pacman_headers(package + "\n")
+                self.assertEqual(output.strip(), f"PACMAN -S --needed --noconfirm {package}-headers")
+
+    def test_pacman_headers_do_not_guess_after_kernel_upgrade(self):
+        for pkgbase in (None, "", "  \n", "linux\nlinux-lts\n"):
+            with self.subTest(pkgbase=pkgbase):
+                output = self.run_pacman_headers(pkgbase)
+                self.assertNotIn("PACMAN", output)
+                self.assertIn("test-kernel", output)
+                self.assertIn("reboot", output)
 
     def test_pacman_failure_stops_with_upgrade_guidance(self):
         result = self.run_installer_function(
