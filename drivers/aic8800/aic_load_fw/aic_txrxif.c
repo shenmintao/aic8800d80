@@ -46,9 +46,8 @@ int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
     bus_if->cmd_buf = kzalloc(CMD_BUF_MAX, GFP_KERNEL);
     #endif
     if(!bus_if->cmd_buf) {
-        ret = -ENOMEM;
         txrx_err("proto_attach failed\n");
-        goto fail;
+        return -ENOMEM;
     }
     memset(bus_if->cmd_buf, '\0', CMD_BUF_MAX);
 
@@ -64,21 +63,18 @@ int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
 #endif
 
     if (IS_ERR(bus_if->bustx_thread)) {
-        bus_if->bustx_thread  = NULL;
+        ret = PTR_ERR(bus_if->bustx_thread);
+        bus_if->bustx_thread = NULL;
         txrx_err("aicwf_bustx_thread run fail\n");
-        goto fail;
     }
 
     if (IS_ERR(bus_if->busrx_thread)) {
-        bus_if->busrx_thread  = NULL;
-        txrx_err("aicwf_bustx_thread run fail\n");
-        goto fail;
+        ret = PTR_ERR(bus_if->busrx_thread);
+        bus_if->busrx_thread = NULL;
+        txrx_err("aicwf_busrx_thread run fail\n");
     }
 
-    return ret;
-fail:
-    aicwf_bus_deinit(dev);
-
+    /* The USB probe unwinds both threads and the command buffer on error. */
     return ret;
 }
 
