@@ -280,9 +280,12 @@ install_kernel_headers() {
             ;;
         pacman)
             # The pkgbase file names the kernel package (linux, linux-lts, linux-zen, ...).
-            local pkgbase="linux"
-            if [ -r "/usr/lib/modules/${kver}/pkgbase" ]; then
-                pkgbase="$(cat "/usr/lib/modules/${kver}/pkgbase")"
+            local pkgbase
+            if ! pkgbase=$(cat "/usr/lib/modules/${kver}/pkgbase" 2>/dev/null) ||
+               [[ -z $pkgbase || $pkgbase == *[[:space:]]* ]]; then
+                print_warning "Cannot identify the kernel package for ${kver}. Skipping automatic header installation."
+                print_warning "If you upgraded the kernel, reboot and rerun this installer. Otherwise install the matching headers manually."
+                return 0
             fi
             headers=("${pkgbase}-headers")
             run_logged "Kernel headers installation" pacman -S --needed --noconfirm "${headers[@]}"

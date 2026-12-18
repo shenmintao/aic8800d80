@@ -27,6 +27,10 @@ repository installer or manual method from `legacy-mcu1` for MCU1 hardware.
 
 These results describe one Lukton DQ-211 unit, not all adapters sold as 88M80.
 
+[Issue #181](https://github.com/shenmintao/aic8800d80/issues/181) reports
+working Wi-Fi on a separate `368b:8d81` adapter with CachyOS
+`7.3.9-1-cachyos` and `main` at `55b449a`. Bluetooth was not tested on that unit.
+
 ## Prerequisites
 
 Update the system before installing build dependencies. Reboot first if the
