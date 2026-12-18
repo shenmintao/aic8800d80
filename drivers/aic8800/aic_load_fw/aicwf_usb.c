@@ -1739,8 +1739,8 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
     rx_priv = aicwf_rx_init(usb_dev);
     if(!rx_priv) {
         txrx_err("rx init failed\n");
-        ret = -1;
-        goto out_free_bus;
+        ret = -ENOMEM;
+        goto out_free_bus_if;
     }
     usb_dev->rx_priv = rx_priv;
 
@@ -1795,6 +1795,8 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 out_free_bus:
 	aicwf_bus_deinit(dev);
 	aicwf_rx_deinit(usb_dev->rx_priv);
+out_free_bus_if:
+    dev_set_drvdata(dev, NULL);
     kfree(bus_if);
 out_free_usb:
     aicwf_usb_deinit(usb_dev);
