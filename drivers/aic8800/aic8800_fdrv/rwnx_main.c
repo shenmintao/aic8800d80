@@ -1529,6 +1529,11 @@ static int rwnx_close(struct net_device *dev)
             atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_CONNECTING){
             AICWFDBG(LOGDEBUG, "%s wifi is connecting or disconnecting, waiting 200ms for state to stable\r\n", __func__);
             msleep(200);
+#if defined(AICWF_USB_SUPPORT)
+            if (READ_ONCE(usbdev->bus_if->state) == BUS_DOWN_ST ||
+                READ_ONCE(usbdev->state) == USB_DOWN_ST)
+                break;
+#endif
             test_counter--;
             if(test_counter == 0){
                 AICWFDBG(LOGERROR, "%s connecting or disconnecting, not finish\r\n", __func__);
@@ -1601,6 +1606,9 @@ static int rwnx_close(struct net_device *dev)
 					while (atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_DISCONNECTING) {
 						AICWFDBG(LOGDEBUG, "%s wifi is disconnecting, waiting 100ms for state to stable\r\n", __func__);
 						msleep(100);
+						if (READ_ONCE(usbdev->bus_if->state) == BUS_DOWN_ST ||
+						    READ_ONCE(usbdev->state) == USB_DOWN_ST)
+							break;
 						test_counter--;
 						if (test_counter ==0)
 							break;
