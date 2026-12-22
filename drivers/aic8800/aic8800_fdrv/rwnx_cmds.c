@@ -20,6 +20,7 @@
 #include "rwnx_events.h"
 #include "aicwf_txrxif.h"
 #include "rwnx_wakelock.h"
+#include "rwnx_msg_tx.h"
 #ifdef AICWF_SDIO_SUPPORT
 #include "aicwf_sdio.h"
 #else
@@ -139,6 +140,79 @@ MODULE_PARM_DESC(recoveries, "How many device resets have been asked for on a co
 static long recovered_at;
 module_param(recovered_at, long, 0444);
 MODULE_PARM_DESC(recovered_at, "When the last reset was asked for, in seconds since boot as in /proc/uptime (0: none)");
+
+/* The firmware's state on the DC and DW, read by debug reads: the kernel tasks' states in RAM (the ROM's task table)
+ * and the MAC's state control. Read nothing else at a fault: a debug read of an unmapped address, or of a register
+ * with side effects, can hang the chip past this recovery. */
+#define DC_SM_STATE		0x00118648
+#define DC_SCANU_STATE		0x0011868c
+#define DC_SCAN_STATE		0x00116768
+#define DC_ME_STATE		0x001184c8
+#define DC_MM_STATE		0x00116404
+#define DC_MAC_STATE		0x40320038
+#define STATE_READ_MS		500
+
+static const struct { u32 addr; const char *name; } fw_state_regs[] = {
+    { DC_SM_STATE, "SM" }, { DC_SCANU_STATE, "SCANU" }, { DC_SCAN_STATE, "SCAN" }, { DC_ME_STATE, "ME" },
+    { DC_MM_STATE, "MM" }, { DC_MAC_STATE, "MAC" },
+};
+
+/* A read of the firmware's state (the reads above), known by its address: never waits for a busy
+ * queue, waits STATE_READ_MS for its answer, and without one is dropped, never the manager crashed or the device reset.
+ * Looked at before the request is sent (the queue frees it then). */
+static bool fw_state_read(struct rwnx_cmd *cmd)
+{
+    u32 addr;
+    int i;
+
+    if (cmd->id != DBG_MEM_READ_REQ || !cmd->a2e_msg)
+        return false;
+    addr = ((struct dbg_mem_read_req *)cmd->a2e_msg->param)->memaddr;
+    for (i = 0; i < ARRAY_SIZE(fw_state_regs); i++)
+        if (fw_state_regs[i].addr == addr)
+            return true;
+    return false;
+}
+
+static int fw_read_word(struct aic_usb_dev *usbdev, u32 addr, u32 *val)
+{
+    struct dbg_mem_read_cfm cfm;
+    int err;
+
+    memset(&cfm, 0, sizeof(cfm));
+    err = rwnx_send_dbg_mem_read_req(usbdev->rwnx_hw, addr, &cfm);
+    if (err)
+        return err;
+    /* With the bus down the send returns 0 and no answer: trust only an answer for this address. */
+    if (cfm.memaddr != addr)
+        return -EIO;
+    *val = cfm.memdata;
+    return 0;
+}
+
+/* At a command timeout, before the reset: the firmware's state in one line, stopping at the first read not answered
+ * (the firmware's task loop has then stopped). */
+static void cmd_mgr_log_fw_state(struct aic_usb_dev *usbdev, lmac_msg_id_t timed_out)
+{
+    char line[96];
+    int len = 0, i, err = 0;
+    u32 val;
+
+    if (usbdev->chipid != PRODUCT_ID_AIC8800DC && usbdev->chipid != PRODUCT_ID_AIC8800DW)
+        return;
+    if (usbdev->udev->state == USB_STATE_NOTATTACHED)
+        return;     /* nothing left to answer */
+    for (i = 0; i < ARRAY_SIZE(fw_state_regs); i++) {
+        err = fw_read_word(usbdev, fw_state_regs[i].addr, &val);
+        if (err)
+            break;
+        len += scnprintf(line + len, sizeof(line) - len, " %s %x", fw_state_regs[i].name,
+                         fw_state_regs[i].addr >> 28 ? val : val & 0xff);
+    }
+    if (i < ARRAY_SIZE(fw_state_regs))
+        len += scnprintf(line + len, sizeof(line) - len, " %s not answered (%d)", fw_state_regs[i].name, err);
+    printk(KERN_CRIT "aic8800: firmware state after %s timed out:%s\n", RWNX_ID2STR(timed_out), line);
+}
 
 /* The one chip a reset has been shown to recover. */
 static bool reset_chip(struct aic_usb_dev *usbdev)
@@ -324,6 +398,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
     struct aic_usb_dev *usbdev = container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr);
 #endif
     bool defer_push = false;
+    bool state_read = fw_state_read(cmd);
     u8_l empty = 0;
 
     //RWNX_DBG(RWNX_FN_ENTRY_STR);
@@ -346,6 +421,12 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 				return -EPIPE;
 			}
             empty = list_empty(&cmd_mgr->cmds);
+            if (!empty && state_read) {
+                /* Never waited for: from the command worker, the command ahead needs that same worker. */
+                spin_unlock_bh(&cmd_mgr->lock);
+                kfree(cmd->a2e_msg);
+                return -EBUSY;
+            }
             if(!empty) {
                 spin_unlock_bh(&cmd_mgr->lock);
                 if(in_softirq()) {
@@ -462,9 +543,26 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
             /* TODO: kill the cmd at fw level */
         }
         #else
-        unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS/*AIDEN workaround* cmd_mgr->queue_sz*/);
+        bool idle;
+        unsigned long tout = msecs_to_jiffies(state_read ? STATE_READ_MS : RWNX_80211_CMD_TIMEOUT_MS/*AIDEN workaround* cmd_mgr->queue_sz*/);
         if (!wait_for_completion_killable_timeout(&cmd->complete, tout)) {
+            if (state_read) {
+                /* A state read not answered: dropped; the reset after the reads does the rest. */
+                spin_lock_bh(&cmd_mgr->lock);
+                cmd_unqueue(cmd_mgr, cmd);
+                if (!(cmd->flags & RWNX_CMD_FLAG_DONE))
+                    cmd->result = -ETIMEDOUT;
+                spin_unlock_bh(&cmd_mgr->lock);
+                return -ETIMEDOUT;
+            }
             printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__,cmd_mgr->queue_sz);
+            /* Off the queue, and not yet marked crashed, so that the state reads go straight out. */
+            spin_lock_bh(&cmd_mgr->lock);
+            cmd_unqueue(cmd_mgr, cmd);
+            idle = cmd_mgr->queue_sz == 0;
+            spin_unlock_bh(&cmd_mgr->lock);
+            if (idle)
+                cmd_mgr_log_fw_state(usbdev, cmd->id);
         #ifdef AICWF_SDIO_SUPPORT
             ret = aicwf_sdio_writeb(sdiodev, SDIOWIFI_WAKEUP_REG, 2);
             if (ret < 0) {
@@ -582,8 +680,17 @@ void cmd_mgr_task_process(struct work_struct *work)
 
             tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
             if (!wait_for_completion_killable_timeout(&next->complete, tout)) {
+                bool idle;
+
                 printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__, cmd_mgr->queue_sz);
                 cmd_dump(next);
+                /* As in cmd_mgr_queue(): off the queue, the state read, then marked crashed. */
+                spin_lock_bh(&cmd_mgr->lock);
+                cmd_unqueue(cmd_mgr, next);
+                idle = cmd_mgr->queue_sz == 0;
+                spin_unlock_bh(&cmd_mgr->lock);
+                if (idle)
+                    cmd_mgr_log_fw_state(usbdev, next->id);
                 cmd_timeout(cmd_mgr, next);
                 cmd_mgr_reset_device(cmd_mgr);
             } else {
