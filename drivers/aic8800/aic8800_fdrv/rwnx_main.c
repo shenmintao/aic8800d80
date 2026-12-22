@@ -9137,6 +9137,11 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     rwnx_hw->wiphy = wiphy;
     rwnx_hw->plat = rwnx_plat;
     rwnx_hw->dev = rwnx_platform_get_dev(rwnx_plat);
+    /* The receive path can deliver a firmware indication as soon as rwnx_hw is published below;
+     * initialise the TX bottom half first so an indication cannot schedule an uninitialised
+     * tasklet. rwnx_task returns until task_ready, set once the TX queues and tx_lock exist. */
+    rwnx_hw->task_ready = false;
+    tasklet_init(&rwnx_hw->task, rwnx_task, (unsigned long)rwnx_hw);
 #ifdef AICWF_SDIO_SUPPORT
     rwnx_hw->sdiodev = rwnx_plat->sdiodev;
     rwnx_plat->sdiodev->rwnx_hw = rwnx_hw;
@@ -9224,12 +9229,15 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     mutex_init(&rwnx_hw->mutex);
     mutex_init(&rwnx_hw->dbgdump_elem.mutex);
     spin_lock_init(&rwnx_hw->tx_lock);
+    /* The TX queues, mu_group and tx_lock now exist; rwnx_task may process the queues. */
+    smp_store_release(&rwnx_hw->task_ready, true);
     spin_lock_init(&rwnx_hw->cb_lock);
 
 	INIT_WORK(&rwnx_hw->apmStalossWork, apm_staloss_work_process);
 	rwnx_hw->apmStaloss_wq = create_singlethread_workqueue("apmStaloss_wq");
 	if (!rwnx_hw->apmStaloss_wq) {
 		txrx_err("insufficient memory to create apmStaloss workqueue.\n");
+		ret = -ENOMEM;
 		goto err_cache;
 	}
 
@@ -9242,6 +9250,11 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 #endif
     rwnx_hw->scanning = false;
     rwnx_hw->p2p_working = false;
+#ifdef AICWF_USB_SUPPORT
+    /* A firmware indication can walk the vif list before it schedules the
+     * tasklet. Publish the message path just before the first request. */
+    smp_store_release(&rwnx_hw->usbdev->msg_ready, true);
+#endif
 	//init ic system
 	if((ret = rwnx_ic_system_init(rwnx_hw))){
 		goto err_lmac_reqs;
@@ -9376,8 +9389,6 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
     wiphy->max_match_sets = SCAN_SSID_MAX;//16;
     wiphy->max_sched_scan_ie_len = 2048;
 #endif//CONFIG_SCHED_SCAN
-
-    tasklet_init(&rwnx_hw->task, rwnx_task, (unsigned long)rwnx_hw);
 
 	//init ic rf
 	if((ret = rwnx_ic_rf_init(rwnx_hw))){
@@ -9589,15 +9600,21 @@ if(rwnx_hw->wiphy){
 err_register_wiphy:
 err_lmac_reqs:
     AICWFDBG(LOGERROR, "err_lmac_reqs\n");
-    flush_workqueue(rwnx_hw->apmStaloss_wq);
-    destroy_workqueue(rwnx_hw->apmStaloss_wq);
-    //rwnx_fw_trace_dump(rwnx_hw);
-    rwnx_platform_off(rwnx_hw, NULL);
-    kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
-//err_platon:
-//err_config:
 err_cache:
+#ifdef AICWF_USB_SUPPORT
+    aicwf_usb_stop_rx(rwnx_hw->usbdev);
+#endif
+    if (rwnx_hw->apmStaloss_wq) {
+        flush_workqueue(rwnx_hw->apmStaloss_wq);
+        destroy_workqueue(rwnx_hw->apmStaloss_wq);
+    }
+    rwnx_platform_off(rwnx_hw, NULL);
+    if (rwnx_hw->sw_txhdr_cache)
+        kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
     aicwf_wakeup_lock_deinit(rwnx_hw);
+#ifdef AICWF_USB_SUPPORT
+    WRITE_ONCE(rwnx_hw->usbdev->rwnx_hw, NULL);
+#endif
     wiphy_free(wiphy);
 err_out:
     return ret;
@@ -9609,12 +9626,17 @@ err_out:
 
 void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 {
+#ifndef AICWF_USB_SUPPORT
     struct mm_set_stack_start_cfm set_start_cfm;
+#endif
     struct defrag_ctrl_info *defrag_ctrl = NULL;
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
+#ifndef AICWF_USB_SUPPORT
+    /* USB sends this from aicwf_usb_exit() before it stops reception. */
     rwnx_send_set_stack_start_req(rwnx_hw, 0, 0, 0, 0, &set_start_cfm);
+#endif
 
     rwnx_hw->fwlog_en = 0;
     rwnx_hw->scanning = 0;

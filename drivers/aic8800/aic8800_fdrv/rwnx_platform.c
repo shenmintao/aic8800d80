@@ -3971,6 +3971,8 @@ int rwnx_platform_init(struct rwnx_plat *rwnx_plat, void **platform_data)
     ret = rwnx_cfg80211_init(rwnx_plat, platform_data);
     AICWFDBG(LOGINFO, "%s rwnx_cfg80211_init exit \r\n", __func__);
 #if defined(AICWF_USB_SUPPORT) && defined(CONFIG_VENDOR_GPIO)
+    if (ret)
+        return ret;
     // initialize gpiob2, gpiob3, gpiob5 to output mode and set output to 0
     rwnx_send_dbg_gpio_init_req(rwnx_plat->usbdev->rwnx_hw, 2, 1, 0);//gpiob 2 = 0
     rwnx_send_dbg_gpio_init_req(rwnx_plat->usbdev->rwnx_hw, 3, 1, 0);//gpiob 3 = 0

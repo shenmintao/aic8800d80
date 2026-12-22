@@ -219,10 +219,34 @@ struct aic_usb_dev {
 #ifdef CONFIG_TX_TASKLET//AIDEN tasklet
 	struct tasklet_struct xmit_tasklet;
 #endif
+	/* Set only after rwnx_platform_init has created the vifs; the receive paths drop frames until
+	 * then, because rwnx_hw is assigned before the vifs exist. Cleared before the platform goes. */
+	bool platform_ready;
+	atomic_t rx_dropped_notready;
+	/* Command replies and indications need the manager, vif list and TX queues. */
+	bool msg_ready;
+	atomic_t msg_dropped_notready;
 	u16 chipid;
     bool tbusy;
 };
 
+/* Data and management frames may be delivered only once the platform and its vifs are ready. */
+static inline bool aicwf_usb_platform_ready(struct aic_usb_dev *usb)
+{
+	if (!usb || !smp_load_acquire(&usb->platform_ready))
+		return false;
+	return usb->rwnx_hw != NULL;
+}
+
+/* Command responses may be delivered only once the command manager exists. */
+static inline bool aicwf_usb_msg_ready(struct aic_usb_dev *usb)
+{
+	if (!usb || !smp_load_acquire(&usb->msg_ready))
+		return false;
+	return usb->rwnx_hw != NULL;
+}
+
+void aicwf_usb_stop_rx(struct aic_usb_dev *usb);
 extern void aicwf_usb_exit(void);
 extern void aicwf_usb_register(void);
 extern void aicwf_usb_tx_flowctrl(struct rwnx_hw *rwnx_hw, bool state);
