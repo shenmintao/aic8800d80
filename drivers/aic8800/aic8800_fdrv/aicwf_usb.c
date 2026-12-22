@@ -2441,6 +2441,8 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
         AICWFDBG(LOGERROR, "%s usb_dev kzalloc fail\r\n", __func__);
         return -ENOMEM;
     }
+    /* Before anything can fail: every cleanup path cancels the stall watch (aicwf_bus_deinit). */
+    INIT_DELAYED_WORK(&usb_dev->join_watch_work, join_watch_tick);
 
     usb_dev->usb_tx_buf = vmalloc(sizeof(struct aicwf_usb_buf) * AICWF_USB_TX_URBS);
     usb_dev->usb_rx_buf = vmalloc(sizeof(struct aicwf_usb_buf) * AICWF_USB_RX_URBS);
@@ -2793,6 +2795,7 @@ void aicwf_usb_exit(void)
     if (g_rwnx_plat && g_rwnx_plat->enabled && g_rwnx_plat->usbdev) {
         struct aic_usb_dev *usb = g_rwnx_plat->usbdev;
 
+        aicwf_join_watch_cancel(usb);
 #ifdef CONFIG_RWNX_FULLMAC
         /* A live module unload still needs the firmware stop confirmation. */
         if (READ_ONCE(usb->state) == USB_UP_ST) {

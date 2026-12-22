@@ -157,7 +157,7 @@ static const struct { u32 addr; const char *name; } fw_state_regs[] = {
     { DC_MM_STATE, "MM" }, { DC_MAC_STATE, "MAC" },
 };
 
-/* A read of the firmware's state (the reads above), known by its address: never waits for a busy
+/* A read of the firmware's state (the reads above, the join watch's too), known by its address: never waits for a busy
  * queue, waits STATE_READ_MS for its answer, and without one is dropped, never the manager crashed or the device reset.
  * Looked at before the request is sent (the queue frees it then). */
 static bool fw_state_read(struct rwnx_cmd *cmd)
@@ -218,6 +218,121 @@ static void cmd_mgr_log_fw_state(struct aic_usb_dev *usbdev, lmac_msg_id_t timed
 static bool reset_chip(struct aic_usb_dev *usbdev)
 {
     return usbdev->chipid == PRODUCT_ID_AIC8800DC;
+}
+
+/* The stall watch (DC, DW), at the two points where a stalled firmware shows first: a join whose scan stays on the
+ * access point's channel for JOIN_SCAN_STUCK_MS (a healthy scan leaves within its slot, ~100 ms), and a disconnect
+ * unconfirmed after DISCONNECT_WATCH_MS (a healthy one comes in milliseconds). 0 off, 1 log, 2 reset at once (DC only). */
+static int stall_watch = 1;
+module_param(stall_watch, int, 0644);
+MODULE_PARM_DESC(stall_watch, "Watch joins and disconnects for a stalled firmware (DC, DW): 0 off, 1 log, 2 reset at once (DC only)");
+#define JOIN_WATCH_MS		500
+#define JOIN_SCAN_STUCK_MS	2000
+#define JOIN_WATCH_MAX_MS	30000
+#define DISCONNECT_WATCH_MS	1000
+#define SCAN_WAIT_BEACON_PROBE_RSP	3
+
+static void cmd_mgr_reset_device(struct rwnx_cmd_mgr *cmd_mgr);
+
+/* Set up at probe (aicwf_usb_probe), before any path that cancels it. */
+void join_watch_tick(struct work_struct *work)
+{
+    struct aic_usb_dev *usbdev = container_of(to_delayed_work(work), struct aic_usb_dev, join_watch_work);
+    unsigned int ms = jiffies_to_msecs(jiffies - usbdev->join_watch_since), stuck;
+    bool act = stall_watch >= 2 && reset_chip(usbdev);
+    u32 scan, sm;
+
+    if (!usbdev->join_watch_on)
+        return;
+    if (ms > JOIN_WATCH_MAX_MS) {
+        usbdev->join_watch_on = false;
+        return;
+    }
+    /* Only with nothing else queued: a read behind a waiting command would wait with it. */
+    if (usbdev->state != USB_UP_ST || usbdev->cmd_mgr.state == RWNX_CMD_MGR_STATE_CRASHED || usbdev->cmd_mgr.queue_sz)
+        goto again;
+    if (fw_read_word(usbdev, DC_SCAN_STATE, &scan) || fw_read_word(usbdev, DC_SM_STATE, &sm))
+        goto again;
+    if (!usbdev->join_watch_on)
+        return;		/* the connect ended meanwhile */
+    if ((scan & 0xff) != SCAN_WAIT_BEACON_PROBE_RSP) {
+        usbdev->join_scan_since = 0;
+        goto again;
+    }
+    if (!usbdev->join_scan_since)
+        usbdev->join_scan_since = jiffies;
+    stuck = jiffies_to_msecs(jiffies - usbdev->join_scan_since);
+    if (stuck < JOIN_SCAN_STUCK_MS)
+        goto again;
+    usbdev->join_watch_on = false;
+    printk(KERN_CRIT "aic8800: stall watch: a join's scan stuck on its channel for %u ms (SM %u)%s\n", stuck,
+           sm & 0xff, act ? ": resetting the device now" : "");
+    if (act)
+        cmd_mgr_reset_device(&usbdev->cmd_mgr);
+    return;
+again:
+    if (usbdev->join_watch_on)
+        schedule_delayed_work(&usbdev->join_watch_work, msecs_to_jiffies(JOIN_WATCH_MS));
+}
+
+static bool stall_watch_chip(struct aic_usb_dev *usbdev)
+{
+    return usbdev && (usbdev->chipid == PRODUCT_ID_AIC8800DC || usbdev->chipid == PRODUCT_ID_AIC8800DW);
+}
+
+/* A connect the firmware has taken (SM_CONNECT_CFM, status 0): watched until its indication. */
+void aicwf_join_watch_start(struct rwnx_hw *rwnx_hw)
+{
+    struct aic_usb_dev *usbdev = rwnx_hw->usbdev;
+
+    if (!stall_watch || !stall_watch_chip(usbdev))
+        return;
+    usbdev->join_watch_since = jiffies;
+    usbdev->join_scan_since = 0;
+    usbdev->join_watch_on = true;
+    mod_delayed_work(system_wq, &usbdev->join_watch_work, msecs_to_jiffies(JOIN_WATCH_MS));
+}
+
+/* At teardown, before the platform goes (aicwf_bus_deinit): the watch's reads use rwnx_hw. */
+void aicwf_join_watch_cancel(struct aic_usb_dev *usbdev)
+{
+    usbdev->join_watch_on = false;
+    cancel_delayed_work_sync(&usbdev->join_watch_work);
+}
+
+/* From the receive path too: never waits for the work, whose reads are answered on that path. */
+void aicwf_join_watch_stop(struct rwnx_hw *rwnx_hw)
+{
+    struct aic_usb_dev *usbdev = rwnx_hw->usbdev;
+
+    if (!usbdev)
+        return;
+    usbdev->join_watch_on = false;
+    cancel_delayed_work(&usbdev->join_watch_work);
+}
+
+/* A command's wait for its confirm; for SM_DISCONNECT_REQ with the stall watch on, a checkpoint at
+ * DISCONNECT_WATCH_MS. Nonzero: the confirm came (or the wait was interrupted, as before). */
+static long cmd_mgr_wait(struct aic_usb_dev *usbdev, struct rwnx_cmd *cmd, unsigned long tout)
+{
+    unsigned long first = msecs_to_jiffies(DISCONNECT_WATCH_MS), waited = jiffies;
+    bool act = stall_watch >= 2 && reset_chip(usbdev);
+    long ret;
+
+    if (cmd->id != SM_DISCONNECT_REQ || !stall_watch || !stall_watch_chip(usbdev) || tout <= first)
+        return wait_for_completion_killable_timeout(&cmd->complete, tout);
+    ret = wait_for_completion_killable_timeout(&cmd->complete, first);
+    if (ret)
+        return ret;
+    printk(KERN_CRIT "aic8800: stall watch: no SM_DISCONNECT_CFM in %d ms%s\n", DISCONNECT_WATCH_MS,
+           act ? ": resetting the device now" : "");
+    if (act)
+        return 0;
+    ret = wait_for_completion_killable_timeout(&cmd->complete, tout - first);
+    if (ret)
+        printk(KERN_CRIT "aic8800: stall watch: SM_DISCONNECT_CFM after %u ms: acting at %d ms would have reset a "
+               "working chip\n", jiffies_to_msecs(jiffies - waited), DISCONNECT_WATCH_MS);
+    return ret;
 }
 
 /* The firmware stopped answering: reset the USB device, so the driver probes again and loads the firmware afresh.
@@ -545,7 +660,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         #else
         bool idle;
         unsigned long tout = msecs_to_jiffies(state_read ? STATE_READ_MS : RWNX_80211_CMD_TIMEOUT_MS/*AIDEN workaround* cmd_mgr->queue_sz*/);
-        if (!wait_for_completion_killable_timeout(&cmd->complete, tout)) {
+        if (!cmd_mgr_wait(usbdev, cmd, tout)) {
             if (state_read) {
                 /* A state read not answered: dropped; the reset after the reads does the rest. */
                 spin_lock_bh(&cmd_mgr->lock);
