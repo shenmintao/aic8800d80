@@ -4260,7 +4260,7 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
         ie_req = rwnx_msg_zalloc(SCANU_VENDOR_IE_REQ, TASK_SCANU, DRV_TASK_ID,
                               sizeof(struct scanu_vendor_ie_req));
         if (!ie_req)
-            return -ENOMEM;
+            goto error;
 
         ie_req->add_ie_len = param->ie_len;
         ie_req->vif_idx = rwnx_vif->vif_index;
@@ -4271,6 +4271,7 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
         req->add_ie_len = 0;
         req->add_ies = 0;
 
+        /* rwnx_send_msg consumes ie_req even on rejection or timeout. */
         if ((err = rwnx_send_msg(rwnx_hw, ie_req, 1, SCANU_VENDOR_IE_CFM, NULL)))
             goto error;
         #endif
@@ -4298,8 +4299,6 @@ int rwnx_send_scanu_req(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 error:
     if (req != NULL)
         rwnx_msg_free(rwnx_hw, req);
-    if (ie_req != NULL)
-        rwnx_msg_free(rwnx_hw, ie_req);
     return -ENOMEM;
 }
 
