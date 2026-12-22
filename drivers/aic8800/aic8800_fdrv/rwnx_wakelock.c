@@ -89,6 +89,13 @@ void aicwf_wakeup_lock_init(struct rwnx_hw *rwnx_hw)
 
 void aicwf_wakeup_lock_deinit(struct rwnx_hw *rwnx_hw)
 {
+#ifdef AICWF_USB_SUPPORT
+    /* The USB command worker can finish after the platform is gone.
+     * Hand any remaining TX wake lock to unregister under the queue lock. */
+    spin_lock_bh(&rwnx_hw->cmd_mgr->lock);
+    rwnx_hw->cmd_mgr->state = RWNX_CMD_MGR_STATE_DEINIT;
+    spin_unlock_bh(&rwnx_hw->cmd_mgr->lock);
+#endif
 	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
 	rwnx_wakeup_unregister(rwnx_hw->ws_tx);
 	rwnx_wakeup_unregister(rwnx_hw->ws_rx);
