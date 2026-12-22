@@ -9640,6 +9640,7 @@ err_register_wiphy:
 err_lmac_reqs:
     AICWFDBG(LOGERROR, "err_lmac_reqs\n");
 err_cache:
+    rwnx_cmd_mgr_quiesce(rwnx_hw->cmd_mgr);
 #ifdef AICWF_USB_SUPPORT
     aicwf_usb_stop_rx(rwnx_hw->usbdev);
 #endif
@@ -9735,6 +9736,7 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 		AICWFDBG(LOGINFO, "%s wiphy_unregister \r\n", __func__);
     	wiphy_unregister(rwnx_hw->wiphy);
 	}
+    rwnx_cmd_mgr_quiesce(rwnx_hw->cmd_mgr);
     rwnx_radar_detection_deinit(&rwnx_hw->radar);
     rwnx_platform_off(rwnx_hw, NULL);
     kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
