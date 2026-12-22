@@ -34,6 +34,11 @@ irqreturn_t rwnx_irq_hdlr(int irq, void *dev_id)
 void rwnx_task(unsigned long data)
 {
     struct rwnx_hw *rwnx_hw = (struct rwnx_hw *)data;
+
+    /* Scheduled from a firmware indication as soon as messages can arrive; the TX queues and
+     * tx_lock do not exist yet during part of init, so do nothing until they do. */
+    if (!smp_load_acquire(&rwnx_hw->task_ready))
+        return;
     REG_SW_SET_PROFILING(rwnx_hw, SW_PROF_RWNX_IPC_IRQ_HDLR);
 
 #if 0

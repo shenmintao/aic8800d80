@@ -27,6 +27,18 @@
 #include "sdio_host.h"
 #endif
 
+#ifdef AICWF_USB_SUPPORT
+/* The receive threads start in aicwf_bus_init, before rwnx_cmd_mgr_init, so a command response can
+ * arrive while rwnx_hw is still NULL. Deliver it only once the manager exists and count the rest. */
+static void aicwf_usb_rx_handle_msg(struct aic_usb_dev *usb, struct ipc_e2a_msg *msg)
+{
+	if (aicwf_usb_msg_ready(usb))
+		rwnx_rx_handle_msg(usb->rwnx_hw, msg);
+	else
+		atomic_inc(&usb->msg_dropped_notready);
+}
+#endif
+
 #ifdef CONFIG_RX_TASKLET
 int aicwf_tasklet_rxframes(struct aicwf_rx_priv *rx_priv);
 #endif
@@ -214,6 +226,11 @@ void aicwf_bus_deinit(struct device *dev)
 
 #ifdef AICWF_USB_SUPPORT
     usb = bus_if->bus_priv.usb;
+
+    /* Drop receive delivery before the platform goes away. */
+    smp_store_release(&usb->platform_ready, false);
+    smp_store_release(&usb->msg_ready, false);
+
 	aicwf_usb_cancel_all_urbs(usb);//AIDEN
 
     /* Stop the receive thread before the platform teardown; keep rx_priv for the station teardown. */
@@ -452,7 +469,7 @@ int aicwf_tasklet_rxframes(struct aicwf_rx_priv *rx_priv)
 				}
 				memcpy(msg, data, aggr_len + 4);
 			if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP)
-					rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+					aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
 				if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
 					aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
@@ -639,7 +656,7 @@ int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
                     memcpy(msg, data, aggr_len + 4);
 
                     if(((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP) && (rx_priv->usbdev->bus_if->state != (int)USB_DOWN_ST))
-                        rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+                        aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
                     if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
                         aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
@@ -722,7 +739,7 @@ int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
                 memcpy(msg, data, aggr_len + 4);
 
                 if(((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP) && (rx_priv->usbdev->bus_if->state != (int)USB_DOWN_ST))
-                    rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+                    aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
                 if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
                     aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
@@ -818,7 +835,7 @@ int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
                     memcpy(msg, data, aggr_len + 4);
 
                     if(((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP) && (rx_priv->usbdev->bus_if->state != (int)USB_DOWN_ST))
-                        rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+                        aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
                     if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
                         aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
@@ -889,7 +906,7 @@ int aicwf_process_rxframes(struct aicwf_rx_priv *rx_priv)
                 memcpy(msg, data, aggr_len + 4);
 
                 if(((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP) && (rx_priv->usbdev->bus_if->state != (int)USB_DOWN_ST))
-                    rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+                    aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
                 if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
                     aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
@@ -994,7 +1011,7 @@ int aicwf_process_msg_rxframes(struct aicwf_rx_priv *rx_priv)
             memcpy(msg, data, aggr_len + 4);
 
             if(((*(msg + 2) & 0x7f) == USB_TYPE_CFG_CMD_RSP) && (rx_priv->usbdev->bus_if->state != (int)USB_DOWN_ST))
-                rwnx_rx_handle_msg(rx_priv->usbdev->rwnx_hw, (struct ipc_e2a_msg *)(msg + 4));
+                aicwf_usb_rx_handle_msg(rx_priv->usbdev, (struct ipc_e2a_msg *)(msg + 4));
 
             if((*(msg + 2) & 0x7f) == USB_TYPE_CFG_DATA_CFM)
                 aicwf_usb_host_tx_cfm_handler(&(rx_priv->usbdev->rwnx_hw->usb_env), (u32 *)(msg + 4));
