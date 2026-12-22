@@ -77,6 +77,7 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
 
     if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {
         printk(KERN_CRIT"cmd queue crashed\n");
+        kfree(cmd->a2e_msg);
         cmd->result = -EPIPE;
         spin_unlock_bh(&cmd_mgr->lock);
         return -EPIPE;
@@ -87,6 +88,7 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
             printk(KERN_CRIT"Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
+            kfree(cmd->a2e_msg);
             cmd->result = -ENOMEM;
             spin_unlock_bh(&cmd_mgr->lock);
             return -ENOMEM;
@@ -142,6 +144,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 			spin_lock_bh(&cmd_mgr->lock);
 			if(cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {
 				AICWFDBG(LOGERROR, "cmd queue crashed\n");
+				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
 				return -EPIPE;
@@ -162,6 +165,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 			spin_lock_bh(&cmd_mgr->lock);
 			if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {
 				printk(KERN_CRIT"cmd queue crashed\n");
+				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
 				return -EPIPE;
@@ -175,6 +179,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
             printk(KERN_CRIT"Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
+            kfree(cmd->a2e_msg);
             cmd->result = -ENOMEM;
             spin_unlock_bh(&cmd_mgr->lock);
             return -ENOMEM;
