@@ -49,6 +49,112 @@ class FirmwareTests(unittest.TestCase):
                     ["modinfo", "-F", "firmware", str(module)], text=True).splitlines()
                 self.assertEqual(set(declared), expected)
 
+    def test_loader_waits_for_a_real_confirmation(self):
+        # Model one outstanding register read. Run the driver's queue and
+        # completion code, including a reply racing the end of the wait.
+        loader = ROOT / "drivers/aic8800/aic_load_fw"
+        source = (loader / "aicbluetooth_cmds.c").read_text()
+        header = (loader / "aicbluetooth_cmds.h").read_text()
+        types = header[header.index("#define RWNX_80211_CMD_TIMEOUT_MS"):
+                       header.index("struct aicbt_patch_info_t")]
+        types += header[header.index("#define rwnx_cmd_e2amsg"):
+                        header.index("static inline void put_u16")]
+        types += header[header.index("enum rwnx_cmd_mgr_state {"):
+                        header.index("};", header.index("struct rwnx_cmd_mgr {")) + 2]
+        prelude = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef int spinlock_t;
+struct completion { int done; };
+struct work_struct { int unused; };
+static void kfree(void *p);
+struct list_head { struct list_head *next, *prev; };
+#define BIT(n) (1U << (n))
+#define printk(...) ((void)0)
+#define cmd_dump(cmd) ((void)0)
+#define lockdep_assert_held(p) assert(*(p))
+#define spin_lock_bh(p) do { assert(!*(p)); *(p) = 1; } while (0)
+#define spin_unlock_bh(p) do { assert(*(p)); *(p) = 0; } while (0)
+#define list_empty(h) ((h)->next == (h))
+#define list_entry(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
+#define init_completion(c) ((c)->done = 0)
+#define complete(c) ((c)->done++)
+#define msecs_to_jiffies(ms) (ms)
+static void list_add_tail(struct list_head *n, struct list_head *h) {
+    assert(list_empty(h));
+    n->prev = n->next = h;
+    h->prev = h->next = n;
+}
+static void list_del(struct list_head *n) {
+    assert(n->prev->next == n);
+    n->next->prev = n->prev;
+    n->prev->next = n->next;
+}
+"""
+        mock = r"""
+static struct rwnx_cmd_mgr mgr;
+static struct rwnx_cmd cmd;
+static struct lmac_msg msg;
+static int sent, freed_cmd, freed_msg, reply;
+static long wait_result;
+static void kfree(void *p) {
+    if (p == &cmd) freed_cmd++;
+    else { assert(p == &msg); freed_msg++; }
+}
+static void aicwf_set_cmd_tx(void *dev, struct lmac_msg *m, size_t len) {
+    assert(m == &msg); sent++;
+}
+static long wait_for_completion_killable_timeout(struct completion *c, long timeout) {
+    assert(c == &cmd.complete && timeout > 0 && sent == 1);
+    if (reply) {
+        spin_lock_bh(&mgr.lock);
+        cmd.flags &= ~RWNX_CMD_FLAG_WAIT_CFM;
+        cmd_complete(&mgr, &cmd);
+        spin_unlock_bh(&mgr.lock);
+        assert(c->done == 1);
+    }
+    return wait_result;
+}
+"""
+        checks = r"""
+static void check(long waited, int confirmed, int expected) {
+    mgr = (struct rwnx_cmd_mgr){.state = RWNX_CMD_MGR_STATE_INITED};
+    mgr.cmds.next = mgr.cmds.prev = &mgr.cmds;
+    cmd = (struct rwnx_cmd){.flags = RWNX_CMD_FLAG_REQ_CFM, .a2e_msg = &msg};
+    wait_result = waited; reply = confirmed;
+    sent = freed_cmd = freed_msg = 0;
+    assert(cmd_mgr_queue(&mgr, &cmd) == expected);
+    assert(!mgr.lock && !mgr.queue_sz && list_empty(&mgr.cmds));
+    assert(freed_cmd == 1 && freed_msg == 1);
+    assert(mgr.state == (confirmed ? RWNX_CMD_MGR_STATE_INITED : RWNX_CMD_MGR_STATE_CRASHED));
+    if (!confirmed) {
+        cmd = (struct rwnx_cmd){.flags = RWNX_CMD_FLAG_REQ_CFM, .a2e_msg = &msg};
+        assert(cmd_mgr_queue(&mgr, &cmd) == -EPIPE);
+        assert(sent == 1 && freed_cmd == 2 && freed_msg == 2);
+    }
+}
+int main(void) {
+    check(1, 1, 0);
+    check(0, 0, -ETIMEDOUT);
+    check(-EINTR, 0, -EINTR);
+    check(0, 1, 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="aic-loader-test-") as temp:
+            c_file = Path(temp) / "queue.c"
+            binary = Path(temp) / "queue"
+            c_file.write_text(prelude + types + function(source, "static void cmd_complete(")
+                              + mock + function(source, "static int cmd_mgr_queue(") + checks)
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-o",
+                            str(binary), str(c_file)], check=True)
+            subprocess.run([str(binary)], check=True, timeout=10)
+
     def test_probe_errors_and_intentional_reenumeration(self):
         source = (ROOT / "drivers/aic8800/aic_load_fw/aicwf_usb.c").read_text()
         probe = function(source, "static int aicwf_usb_probe(")
@@ -110,6 +216,8 @@ int main(void) {
     assert(probe() == -ENOMEM && !cleanup && !rx_cleanup && cleared == 1 && !downloads);
     setup(); bus_result = -EAGAIN;
     assert(probe() == -EAGAIN && cleanup == 1 && rx_cleanup == 1 && cleared == 1 && !downloads);
+    setup(); config_result = -ETIMEDOUT;
+    assert(probe() == -ETIMEDOUT && cleanup == 1 && !downloads && !fw_loaded);
     setup(); config_result = -EIO;
     assert(probe() == -EIO && cleanup == 1 && downloads == 0 && !fw_loaded);
     setup(); config_result = 1;
