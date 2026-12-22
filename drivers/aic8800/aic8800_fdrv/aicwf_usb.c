@@ -1626,17 +1626,17 @@ static void aicwf_usb_state_change(struct aic_usb_dev *usb_dev, int state)
 {
     int old_state;
 
-    if (usb_dev->state == state)
+    if (READ_ONCE(usb_dev->state) == state)
         return;
 
-    old_state = usb_dev->state;
+    old_state = READ_ONCE(usb_dev->state);
     WRITE_ONCE(usb_dev->state, state);
 
     if (state == USB_DOWN_ST) {
-        usb_dev->bus_if->state = BUS_DOWN_ST;
+        WRITE_ONCE(usb_dev->bus_if->state, BUS_DOWN_ST);
     }
     if (state == USB_UP_ST) {
-        usb_dev->bus_if->state = BUS_UP_ST;
+        WRITE_ONCE(usb_dev->bus_if->state, BUS_UP_ST);
     }
 }
 
@@ -1981,6 +1981,18 @@ static void aicwf_usb_bus_stop(struct device *dev)
 
     aicwf_usb_state_change(usb_dev, USB_DOWN_ST);
     //aicwf_usb_cancel_all_urbs(usb_dev);//AIDEN
+}
+
+/* Stop submissions before closing the confirmation path. Join any
+ * receiver that already passed the readiness check before freeing hw. */
+void aicwf_usb_stop_rx(struct aic_usb_dev *usb)
+{
+    aicwf_bus_stop(usb->bus_if);
+    smp_store_release(&usb->platform_ready, false);
+    smp_store_release(&usb->msg_ready, false);
+    aicwf_usb_cancel_all_urbs(usb);
+    if (usb->rx_priv)
+        aicwf_rx_stop(usb->rx_priv);
 }
 
 static void aicwf_usb_deinit(struct aic_usb_dev *usbdev)
@@ -2533,6 +2545,10 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
     spin_lock_init(&tx_priv->txdlock);
 #endif
 
+    smp_store_release(&usb_dev->platform_ready, false);
+    atomic_set(&usb_dev->rx_dropped_notready, 0);
+    smp_store_release(&usb_dev->msg_ready, false);
+    atomic_set(&usb_dev->msg_dropped_notready, 0);
     ret = aicwf_bus_init(0, dev);
     if (ret < 0) {
         AICWFDBG(LOGERROR, "aicwf_bus_init err %d\n", ret);
@@ -2546,7 +2562,9 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
     }
 
     ret = aicwf_rwnx_usb_platform_init(usb_dev);
-	if (ret < 0) {
+    if (ret) {
+        if (ret > 0)
+            ret = -EIO;
         AICWFDBG(LOGERROR, "aicwf_rwnx_usb_platform_init err %d\n", ret);
         goto out_free_bus;
     }
@@ -2767,6 +2785,7 @@ void aicwf_usb_exit(void)
 	atomic_set(&aicwf_deinit_atomic, 0);
 	if(down_timeout(&aicwf_deinit_sem, msecs_to_jiffies(SEM_TIMOUT)) != 0){
 		AICWFDBG(LOGERROR, "%s semaphore waiting timeout\r\n", __func__);
+		goto deregister;
 	}
 
 	if(g_rwnx_plat){
@@ -2781,14 +2800,31 @@ void aicwf_usb_exit(void)
 	}
 
 #if 1
-    if(g_rwnx_plat && g_rwnx_plat->enabled){
-        rwnx_platform_deinit(g_rwnx_plat->usbdev->rwnx_hw);
+    if (g_rwnx_plat && g_rwnx_plat->enabled && g_rwnx_plat->usbdev) {
+        struct aic_usb_dev *usb = g_rwnx_plat->usbdev;
+
+#ifdef CONFIG_RWNX_FULLMAC
+        /* A live module unload still needs the firmware stop confirmation. */
+        if (READ_ONCE(usb->state) == USB_UP_ST) {
+            struct mm_set_stack_start_cfm cfm;
+
+            rwnx_send_set_stack_start_req(usb->rwnx_hw, 0, 0, 0, 0, &cfm);
+        }
+#endif
+        aicwf_usb_stop_rx(usb);
+        rwnx_platform_deinit(usb->rwnx_hw);
+        /* Release rx_priv after the platform teardown has walked the reorder list. */
+        if (usb->rx_priv) {
+            aicwf_rx_release(usb->rx_priv);
+            usb->rx_priv = NULL;
+        }
     }
 #endif
 
 	up(&aicwf_deinit_sem);
 	atomic_set(&aicwf_deinit_atomic, 1);
 
+deregister:
 	AICWFDBG(LOGINFO, "%s usb_deregister \r\n", __func__);
 
     usb_deregister(&aicwf_usbdrvr);
