@@ -9631,12 +9631,17 @@ err_out:
 
 void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 {
+#ifndef AICWF_USB_SUPPORT
     struct mm_set_stack_start_cfm set_start_cfm;
+#endif
     struct defrag_ctrl_info *defrag_ctrl = NULL;
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
+#ifndef AICWF_USB_SUPPORT
+    /* USB sends this from aicwf_usb_exit() before it stops reception. */
     rwnx_send_set_stack_start_req(rwnx_hw, 0, 0, 0, 0, &set_start_cfm);
+#endif
 
     rwnx_hw->fwlog_en = 0;
     rwnx_hw->scanning = 0;

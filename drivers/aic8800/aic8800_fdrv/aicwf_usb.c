@@ -2803,7 +2803,14 @@ void aicwf_usb_exit(void)
     if (g_rwnx_plat && g_rwnx_plat->enabled && g_rwnx_plat->usbdev) {
         struct aic_usb_dev *usb = g_rwnx_plat->usbdev;
 
-        /* Stop the RX thread before the platform teardown; release rx_priv after it. */
+#ifdef CONFIG_RWNX_FULLMAC
+        /* A live module unload still needs the firmware stop confirmation. */
+        if (READ_ONCE(usb->state) == USB_UP_ST) {
+            struct mm_set_stack_start_cfm cfm;
+
+            rwnx_send_set_stack_start_req(usb->rwnx_hw, 0, 0, 0, 0, &cfm);
+        }
+#endif
         aicwf_usb_stop_rx(usb);
         rwnx_platform_deinit(usb->rwnx_hw);
         /* Release rx_priv after the platform teardown has walked the reorder list. */
