@@ -39,6 +39,156 @@ static void cmd_dump(const struct rwnx_cmd *cmd)
            cmd->reqid, cmd->reqid != (lmac_msg_id_t)-1 ? RWNX_ID2STR(cmd->reqid) : "none");
 }
 
+#ifdef AICWF_USB_SUPPORT
+#define RESET_INTERVAL	(30 * HZ)
+
+/* Kept per USB port (bus and path) rather than per device: each reset brings a new usb_device. The rate limit and the
+ * reboot owed to the next probe have separate lifetimes: the entry is held for RESET_INTERVAL after a reset, and until
+ * a probe consumes the reboot, even if that is later. An entry is free only when neither applies, so a pending reboot
+ * is never overwritten. In 64-bit jiffies: unsigned long wraps on 32-bit hosts. */
+struct aicwf_port {
+    int busnum;
+    char devpath[16];
+    u64 last_reset;
+    bool reboot_on_probe;
+};
+static struct aicwf_port aicwf_ports[8];
+static DEFINE_SPINLOCK(aicwf_ports_lock);
+
+/* The rate limit: a reset at this port within RESET_INTERVAL. */
+static bool aicwf_port_cooling(const struct aicwf_port *port)
+{
+    return port->busnum && time_before64(get_jiffies_64(), port->last_reset + RESET_INTERVAL);
+}
+
+/* The entry still carries state: the rate limit, or a reboot no probe has consumed yet. */
+static bool aicwf_port_used(const struct aicwf_port *port)
+{
+    return port->busnum && (aicwf_port_cooling(port) || port->reboot_on_probe);
+}
+
+/* The entry of udev's port, whatever its state; NULL if it has none. Never takes an entry. */
+static struct aicwf_port *aicwf_port_find(struct usb_device *udev)
+{
+    int i;
+
+    lockdep_assert_held(&aicwf_ports_lock);
+    for (i = 0; i < ARRAY_SIZE(aicwf_ports); i++) {
+        struct aicwf_port *port = &aicwf_ports[i];
+
+        if (port->busnum == udev->bus->busnum && !strcmp(port->devpath, udev->devpath))
+            return port;
+    }
+    return NULL;
+}
+
+/* A free entry for udev's port, which has none; NULL when every entry is used (8 ports still rate-limited or owing a
+ * reboot). */
+static struct aicwf_port *aicwf_port_take(struct usb_device *udev)
+{
+    int i;
+
+    lockdep_assert_held(&aicwf_ports_lock);
+    for (i = 0; i < ARRAY_SIZE(aicwf_ports); i++) {
+        struct aicwf_port *port = &aicwf_ports[i];
+
+        if (aicwf_port_used(port))
+            continue;
+        port->busnum = udev->bus->busnum;
+        strscpy(port->devpath, udev->devpath, sizeof(port->devpath));
+        port->last_reset = 0;
+        port->reboot_on_probe = false;
+        return port;
+    }
+    return NULL;
+}
+
+/* True once after cmd_mgr_reset_device() reset the device at udev's port. */
+bool aicwf_reboot_chip_on_probe(struct usb_device *udev)
+{
+    struct aicwf_port *port;
+    bool reboot = false;
+
+    spin_lock_bh(&aicwf_ports_lock);
+    port = aicwf_port_find(udev);
+    if (port && port->reboot_on_probe) {
+        reboot = true;
+        port->reboot_on_probe = false;
+    }
+    spin_unlock_bh(&aicwf_ports_lock);
+    return reboot;
+}
+
+/* The device is gone: no probe will consume its reboot. Leave the rate-limit time in place. */
+void aicwf_port_cancel(struct usb_device *udev)
+{
+    struct aicwf_port *port;
+
+    spin_lock_bh(&aicwf_ports_lock);
+    port = aicwf_port_find(udev);
+    if (port)
+        port->reboot_on_probe = false;
+    spin_unlock_bh(&aicwf_ports_lock);
+}
+#endif
+
+/* Read-only: lets user space tell the driver's own reset from a fault, and wait for the device to come back. */
+static unsigned int recoveries;
+module_param(recoveries, uint, 0444);
+MODULE_PARM_DESC(recoveries, "How many device resets have been asked for on a command timeout");
+static long recovered_at;
+module_param(recovered_at, long, 0444);
+MODULE_PARM_DESC(recovered_at, "When the last reset was asked for, in seconds since boot as in /proc/uptime (0: none)");
+
+/* The one chip a reset has been shown to recover. */
+static bool reset_chip(struct aic_usb_dev *usbdev)
+{
+    return usbdev->chipid == PRODUCT_ID_AIC8800DC;
+}
+
+/* The firmware stopped answering: reset the USB device, so the driver probes again and loads the firmware afresh.
+ * At most once per RESET_INTERVAL on each port, and only with an entry to keep the reboot that must follow; the
+ * commands refused meanwhile ask again. */
+static void cmd_mgr_reset_device(struct rwnx_cmd_mgr *cmd_mgr)
+{
+#ifdef AICWF_USB_SUPPORT
+    struct aic_usb_dev *usbdev = container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr);
+    struct aicwf_port *port;
+
+    if (!reset_chip(usbdev))
+        return;
+    if (!usbdev->intf || cmd_mgr->state == RWNX_CMD_MGR_STATE_DEINIT)
+        return;
+    /* The chip has left the bus by itself, during a probe for one: it comes back clean, owed no reset or reboot. */
+    if (usbdev->udev->state == USB_STATE_NOTATTACHED)
+        return;
+    /* During a probe the USB core skips a queued reset: the failed probe has unbound the interface by then. */
+    if (usbdev->intf->condition == USB_INTERFACE_BINDING)
+        return;
+    spin_lock_bh(&aicwf_ports_lock);
+    port = aicwf_port_find(usbdev->udev);
+    if (port) {
+        if (aicwf_port_cooling(port)) {
+            spin_unlock_bh(&aicwf_ports_lock);
+            return;
+        }
+    } else {
+        port = aicwf_port_take(usbdev->udev);
+        if (!port) {
+            spin_unlock_bh(&aicwf_ports_lock);
+            return;
+        }
+    }
+    port->last_reset = get_jiffies_64();
+    port->reboot_on_probe = true;
+    spin_unlock_bh(&aicwf_ports_lock);
+    recoveries++;
+    recovered_at = (long)ktime_get_boottime_seconds();
+    printk(KERN_CRIT "aic8800: firmware not answering: resetting the device to load it afresh\n");
+    usb_queue_reset_device(usbdev->intf);
+#endif
+}
+
 /**
  *
  */
@@ -112,11 +262,15 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
     spin_lock_bh(&cmd_mgr->lock);
 
     if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
-        if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
+        bool crashed = cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED;
+
+        if (crashed)
             printk(KERN_CRIT"cmd queue crashed\n");
         kfree(cmd->a2e_msg);
         cmd->result = -EPIPE;
         spin_unlock_bh(&cmd_mgr->lock);
+        if (crashed)
+            cmd_mgr_reset_device(cmd_mgr);
         return -EPIPE;
     }
 
@@ -180,11 +334,15 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         do {
 			spin_lock_bh(&cmd_mgr->lock);
 			if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
-				if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
+				bool crashed = cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED;
+
+				if (crashed)
 					AICWFDBG(LOGERROR, "cmd queue crashed\n");
 				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
+				if (crashed)
+					cmd_mgr_reset_device(cmd_mgr);
 				return -EPIPE;
 			}
             empty = list_empty(&cmd_mgr->cmds);
@@ -202,11 +360,15 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
     } else {
 			spin_lock_bh(&cmd_mgr->lock);
 			if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
-				if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
+				bool crashed = cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED;
+
+				if (crashed)
 					printk(KERN_CRIT"cmd queue crashed\n");
 				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
+				if (crashed)
+					cmd_mgr_reset_device(cmd_mgr);
 				return -EPIPE;
 		}
 	}
@@ -314,6 +476,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
             cmd_timeout(cmd_mgr, cmd);
             /* The sender returns this slot on queue errors. */
             ret = -ETIMEDOUT;
+            cmd_mgr_reset_device(cmd_mgr);
         }
 		else{
 			spin_lock_bh(&cmd_mgr->lock);
@@ -422,6 +585,7 @@ void cmd_mgr_task_process(struct work_struct *work)
                 printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__, cmd_mgr->queue_sz);
                 cmd_dump(next);
                 cmd_timeout(cmd_mgr, next);
+                cmd_mgr_reset_device(cmd_mgr);
             } else {
                 spin_lock_bh(&cmd_mgr->lock);
                 cmd_unqueue(cmd_mgr, next);
