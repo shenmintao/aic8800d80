@@ -9247,6 +9247,7 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 	rwnx_hw->apmStaloss_wq = create_singlethread_workqueue("apmStaloss_wq");
 	if (!rwnx_hw->apmStaloss_wq) {
 		txrx_err("insufficient memory to create apmStaloss workqueue.\n");
+		ret = -ENOMEM;
 		goto err_cache;
 	}
 
@@ -9259,6 +9260,11 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 #endif
     rwnx_hw->scanning = false;
     rwnx_hw->p2p_working = false;
+#ifdef AICWF_USB_SUPPORT
+    /* A firmware indication can walk the vif list before it schedules the
+     * tasklet. Publish the message path just before the first request. */
+    smp_store_release(&rwnx_hw->usbdev->msg_ready, true);
+#endif
 	//init ic system
 	if((ret = rwnx_ic_system_init(rwnx_hw))){
 		goto err_lmac_reqs;
@@ -9599,15 +9605,21 @@ if(rwnx_hw->wiphy){
 err_register_wiphy:
 err_lmac_reqs:
     AICWFDBG(LOGERROR, "err_lmac_reqs\n");
-    flush_workqueue(rwnx_hw->apmStaloss_wq);
-    destroy_workqueue(rwnx_hw->apmStaloss_wq);
-    //rwnx_fw_trace_dump(rwnx_hw);
-    rwnx_platform_off(rwnx_hw, NULL);
-    kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
-//err_platon:
-//err_config:
 err_cache:
+#ifdef AICWF_USB_SUPPORT
+    aicwf_usb_stop_rx(rwnx_hw->usbdev);
+#endif
+    if (rwnx_hw->apmStaloss_wq) {
+        flush_workqueue(rwnx_hw->apmStaloss_wq);
+        destroy_workqueue(rwnx_hw->apmStaloss_wq);
+    }
+    rwnx_platform_off(rwnx_hw, NULL);
+    if (rwnx_hw->sw_txhdr_cache)
+        kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
     aicwf_wakeup_lock_deinit(rwnx_hw);
+#ifdef AICWF_USB_SUPPORT
+    WRITE_ONCE(rwnx_hw->usbdev->rwnx_hw, NULL);
+#endif
     wiphy_free(wiphy);
 err_out:
     return ret;
