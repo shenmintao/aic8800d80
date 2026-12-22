@@ -47,14 +47,14 @@ static void cmd_complete(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 {
     bool defer_push = false;
+    int ret = 0;
 
     spin_lock_bh(&cmd_mgr->lock);
 
     if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {
         printk(KERN_CRIT"cmd queue crashed\n");
-        cmd->result = -EPIPE;
-        spin_unlock_bh(&cmd_mgr->lock);
-        return -EPIPE;
+        ret = -EPIPE;
+        goto reject;
     }
 
     if (!list_empty(&cmd_mgr->cmds)) {
@@ -63,9 +63,8 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
             printk(KERN_CRIT"Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
-            cmd->result = -ENOMEM;
-            spin_unlock_bh(&cmd_mgr->lock);
-            return -ENOMEM;
+            ret = -ENOMEM;
+            goto reject;
         }
         last = list_entry(cmd_mgr->cmds.prev, struct rwnx_cmd, list);
         if (last->flags & (RWNX_CMD_FLAG_WAIT_ACK | RWNX_CMD_FLAG_WAIT_PUSH)) {
@@ -98,26 +97,35 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 
     if (!(cmd->flags & RWNX_CMD_FLAG_NONBLOCK)) {
         unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-        if (!wait_for_completion_killable_timeout(&cmd->complete, tout)) {
-            printk(KERN_CRIT"cmd timed-out\n");
+        long left = wait_for_completion_killable_timeout(&cmd->complete, tout);
 
-            cmd_dump(cmd);
+        if (left <= 0) {
             spin_lock_bh(&cmd_mgr->lock);
-            cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
+            /* A confirmation or teardown may have won the race with the wait. */
             if (!(cmd->flags & RWNX_CMD_FLAG_DONE)) {
-                cmd->result = -ETIMEDOUT;
+                cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
+                cmd->result = left ? left : -ETIMEDOUT;
+                if (!left) {
+                    printk(KERN_CRIT"cmd timed-out\n");
+                    cmd_dump(cmd);
+                }
                 cmd_complete(cmd_mgr, cmd);
             }
             spin_unlock_bh(&cmd_mgr->lock);
         }
-        else{
-            kfree(cmd);
-        }
+        ret = cmd->result;
+        kfree(cmd);
     } else {
         cmd->result = 0;
     }
 
-    return 0;
+    return ret;
+
+reject:
+    spin_unlock_bh(&cmd_mgr->lock);
+    kfree(cmd->a2e_msg);
+    kfree(cmd);
+    return ret;
 }
 
 static int cmd_mgr_run_callback(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd,
@@ -197,6 +205,8 @@ static void cmd_mgr_drain(struct rwnx_cmd_mgr *cmd_mgr)
     list_for_each_entry_safe(cur, nxt, &cmd_mgr->cmds, list) {
         list_del(&cur->list);
         cmd_mgr->queue_sz--;
+        cur->flags |= RWNX_CMD_FLAG_DONE;
+        cur->result = -ESHUTDOWN;
         if (!(cur->flags & RWNX_CMD_FLAG_NONBLOCK))
             complete(&cur->complete);
     }
@@ -315,11 +325,15 @@ static int rwnx_send_msg(struct aic_usb_dev *usbdev, const void *msg_params,
     if(usbdev->bus_if->state == BUS_DOWN_ST) {
         rwnx_msg_free(msg, msg_params);
         printk("bus is down\n");
-        return 0;
+        return reqcfm ? -ENODEV : 0;
     }
 
     nonblock = 0;
     cmd = kzalloc(sizeof(struct rwnx_cmd), nonblock ? GFP_ATOMIC : GFP_KERNEL);
+    if (!cmd) {
+        rwnx_msg_free(msg, msg_params);
+        return -ENOMEM;
+    }
     cmd->result  = -EINTR;
     cmd->id      = msg->id;
     cmd->reqid   = reqid;
