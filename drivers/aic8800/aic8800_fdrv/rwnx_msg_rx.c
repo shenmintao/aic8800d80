@@ -459,9 +459,10 @@ static inline int rwnx_rx_csa_counter_ind(struct rwnx_hw *rwnx_hw,
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
-    // Look for VIF entry
+    // Look for VIF entry. Only among those up: until the firmware gives a vif its index, vif_index is the driver's own
+    // number, which can be the index of another one (the P2P device's, for the AP's).
     list_for_each_entry(vif, &rwnx_hw->vifs, list) {
-        if (vif->vif_index == ind->vif_index) {
+        if (vif->up && vif->vif_index == ind->vif_index) {
             found=true;
             break;
         }
@@ -493,7 +494,7 @@ static inline int rwnx_rx_csa_finish_ind(struct rwnx_hw *rwnx_hw,
 
     // Look for VIF entry
     list_for_each_entry(vif, &rwnx_hw->vifs, list) {
-        if (vif->vif_index == ind->vif_index) {
+        if (vif->up && vif->vif_index == ind->vif_index) {
             found=true;
             break;
         }
@@ -536,7 +537,7 @@ static inline int rwnx_rx_csa_traffic_ind(struct rwnx_hw *rwnx_hw,
 
     // Look for VIF entry
     list_for_each_entry(vif, &rwnx_hw->vifs, list) {
-        if (vif->vif_index == ind->vif_index) {
+        if (vif->up && vif->vif_index == ind->vif_index) {
             found=true;
             break;
         }
