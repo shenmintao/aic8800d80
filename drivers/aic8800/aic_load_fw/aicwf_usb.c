@@ -204,10 +204,11 @@ static int aicwf_usb_submit_rx_urb(struct aic_usb_dev *usb_dev,
 
     usb_buf->skb = skb;
 
+    /* Whole packets only (512 or 1024 bytes): some host controllers (dwc2) write the last one in full, past the end. */
     usb_fill_bulk_urb(usb_buf->urb,
         usb_dev->udev,
         usb_dev->bulk_in_pipe,
-        skb->data, skb_tailroom(skb), aicwf_usb_rx_complete, usb_buf);
+        skb->data, round_down(skb_tailroom(skb), 1024), aicwf_usb_rx_complete, usb_buf);
 
     usb_buf->usbdev = usb_dev;
 
