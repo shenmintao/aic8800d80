@@ -668,6 +668,9 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
                 if (!(cmd->flags & RWNX_CMD_FLAG_DONE))
                     cmd->result = -ETIMEDOUT;
                 spin_unlock_bh(&cmd_mgr->lock);
+                /* As after a confirm: a command queued behind the read waits for the worker. */
+                if (!list_empty(&cmd_mgr->cmds) && usbdev->state == USB_UP_ST)
+                    WAKE_CMD_WORK(cmd_mgr);
                 return -ETIMEDOUT;
             }
             printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__,cmd_mgr->queue_sz);
