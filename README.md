@@ -280,7 +280,7 @@ not reset either: a USB reset doesn't bring it back, and it needs its power cut 
 
 The reset happens at most once every 30 seconds on each USB port. The chip reboot owed to the probe after a reset is
 kept until that probe uses it, or until the device is really disconnected. Eight ports are tracked at once; while all
-eight are held, a further reset is refused and a later refused command asks again. On the DC and DW the driver first
+eight are held, a further reset is refused and a later refused command asks again. On the DC the driver first
 logs the firmware's state in one line (`aic8800: firmware state after ...`).
 
 **A reset takes down every interface on the adapter.** The station joins again as user space has it configured
@@ -290,11 +290,11 @@ NetworkManager) has to start it again.
 The resets are counted in `/sys/module/aic8800_fdrv/parameters/recoveries`, and the time of the last one (seconds
 since boot) is in `recovered_at`.
 
-On the DC and DW, the `stall_watch` parameter watches for a stall earlier than the command timeout: a join whose
+On the DC, the `stall_watch` parameter watches for a stall earlier than the command timeout: a join whose
 scan stays on the access point's channel for 2 s, and a disconnect not confirmed within 1 s.
 
 - `stall_watch=1` (default): log what it finds, nothing more.
-- `stall_watch=2`: reset the device at that point (opt-in, DC only; the DW still only logs).
+- `stall_watch=2`: reset the device at that point (opt-in).
 - `stall_watch=0`: off.
 
 To set it at load time, or for the running module:

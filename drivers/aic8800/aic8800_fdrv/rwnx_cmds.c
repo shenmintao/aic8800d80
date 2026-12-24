@@ -141,7 +141,13 @@ static long recovered_at;
 module_param(recovered_at, long, 0444);
 MODULE_PARM_DESC(recovered_at, "When the last reset was asked for, in seconds since boot as in /proc/uptime (0: none)");
 
-/* The firmware's state on the DC and DW, read by debug reads: the kernel tasks' states in RAM (the ROM's task table)
+/* The one chip this is tested on: the state reads, the stall watch and the reset are for it alone. */
+static bool recovery_chip(struct aic_usb_dev *usbdev)
+{
+    return usbdev && usbdev->chipid == PRODUCT_ID_AIC8800DC;
+}
+
+/* The firmware's state on the DC, read by debug reads: the kernel tasks' states in RAM (the ROM's task table)
  * and the MAC's state control. Read nothing else at a fault: a debug read of an unmapped address, or of a register
  * with side effects, can hang the chip past this recovery. */
 #define DC_SM_STATE		0x00118648
@@ -198,7 +204,7 @@ static void cmd_mgr_log_fw_state(struct aic_usb_dev *usbdev, lmac_msg_id_t timed
     int len = 0, i, err = 0;
     u32 val;
 
-    if (usbdev->chipid != PRODUCT_ID_AIC8800DC && usbdev->chipid != PRODUCT_ID_AIC8800DW)
+    if (!recovery_chip(usbdev))
         return;
     if (usbdev->udev->state == USB_STATE_NOTATTACHED)
         return;     /* nothing left to answer */
@@ -214,18 +220,12 @@ static void cmd_mgr_log_fw_state(struct aic_usb_dev *usbdev, lmac_msg_id_t timed
     printk(KERN_CRIT "aic8800: firmware state after %s timed out:%s\n", RWNX_ID2STR(timed_out), line);
 }
 
-/* The one chip a reset has been shown to recover. */
-static bool reset_chip(struct aic_usb_dev *usbdev)
-{
-    return usbdev->chipid == PRODUCT_ID_AIC8800DC;
-}
-
-/* The stall watch (DC, DW), at the two points where a stalled firmware shows first: a join whose scan stays on the
+/* The stall watch (DC only), at the two points where a stalled firmware shows first: a join whose scan stays on the
  * access point's channel for JOIN_SCAN_STUCK_MS (a healthy scan leaves within its slot, ~100 ms), and a disconnect
- * unconfirmed after DISCONNECT_WATCH_MS (a healthy one comes in milliseconds). 0 off, 1 log, 2 reset at once (DC only). */
+ * unconfirmed after DISCONNECT_WATCH_MS (a healthy one comes in milliseconds). 0 off, 1 log, 2 reset at once. */
 static int stall_watch = 1;
 module_param(stall_watch, int, 0644);
-MODULE_PARM_DESC(stall_watch, "Watch joins and disconnects for a stalled firmware (DC, DW): 0 off, 1 log, 2 reset at once (DC only)");
+MODULE_PARM_DESC(stall_watch, "Watch joins and disconnects for a stalled firmware (DC only): 0 off, 1 log, 2 reset at once");
 #define JOIN_WATCH_MS		500
 #define JOIN_SCAN_STUCK_MS	2000
 #define JOIN_WATCH_MAX_MS	30000
@@ -239,7 +239,7 @@ void join_watch_tick(struct work_struct *work)
 {
     struct aic_usb_dev *usbdev = container_of(to_delayed_work(work), struct aic_usb_dev, join_watch_work);
     unsigned int ms = jiffies_to_msecs(jiffies - usbdev->join_watch_since), stuck;
-    bool act = stall_watch >= 2 && reset_chip(usbdev);
+    bool act = stall_watch >= 2;
     u32 scan, sm;
 
     if (!usbdev->join_watch_on)
@@ -275,17 +275,12 @@ again:
         schedule_delayed_work(&usbdev->join_watch_work, msecs_to_jiffies(JOIN_WATCH_MS));
 }
 
-static bool stall_watch_chip(struct aic_usb_dev *usbdev)
-{
-    return usbdev && (usbdev->chipid == PRODUCT_ID_AIC8800DC || usbdev->chipid == PRODUCT_ID_AIC8800DW);
-}
-
 /* A connect the firmware has taken (SM_CONNECT_CFM, status 0): watched until its indication. */
 void aicwf_join_watch_start(struct rwnx_hw *rwnx_hw)
 {
     struct aic_usb_dev *usbdev = rwnx_hw->usbdev;
 
-    if (!stall_watch || !stall_watch_chip(usbdev))
+    if (!stall_watch || !recovery_chip(usbdev))
         return;
     usbdev->join_watch_since = jiffies;
     usbdev->join_scan_since = 0;
@@ -316,10 +311,10 @@ void aicwf_join_watch_stop(struct rwnx_hw *rwnx_hw)
 static long cmd_mgr_wait(struct aic_usb_dev *usbdev, struct rwnx_cmd *cmd, unsigned long tout)
 {
     unsigned long first = msecs_to_jiffies(DISCONNECT_WATCH_MS), waited = jiffies;
-    bool act = stall_watch >= 2 && reset_chip(usbdev);
+    bool act = stall_watch >= 2;
     long ret;
 
-    if (cmd->id != SM_DISCONNECT_REQ || !stall_watch || !stall_watch_chip(usbdev) || tout <= first)
+    if (cmd->id != SM_DISCONNECT_REQ || !stall_watch || !recovery_chip(usbdev) || tout <= first)
         return wait_for_completion_killable_timeout(&cmd->complete, tout);
     ret = wait_for_completion_killable_timeout(&cmd->complete, first);
     if (ret)
@@ -344,7 +339,7 @@ static void cmd_mgr_reset_device(struct rwnx_cmd_mgr *cmd_mgr)
     struct aic_usb_dev *usbdev = container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr);
     struct aicwf_port *port;
 
-    if (!reset_chip(usbdev))
+    if (!recovery_chip(usbdev))
         return;
     if (!usbdev->intf || cmd_mgr->state == RWNX_CMD_MGR_STATE_DEINIT)
         return;
@@ -513,7 +508,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
     struct aic_usb_dev *usbdev = container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr);
 #endif
     bool defer_push = false;
-    bool state_read = fw_state_read(cmd);
+    bool state_read = recovery_chip(usbdev) && fw_state_read(cmd);
     u8_l empty = 0;
 
     //RWNX_DBG(RWNX_FN_ENTRY_STR);
