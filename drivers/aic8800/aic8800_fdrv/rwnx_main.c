@@ -1487,6 +1487,56 @@ static int rwnx_open(struct net_device *dev)
     return error;
 }
 
+/* cfg80211's scan can end from the receive path, an interface going down or the P2P device stopping. Whoever finds
+ * cfg_scan_request under cb_lock ends it, still under the lock: once it is NULL, cfg80211 has been told and may free
+ * it. */
+static bool rwnx_scan_end_locked(struct rwnx_hw *rwnx_hw, bool aborted)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
+    struct cfg80211_scan_info info = {
+        .aborted = aborted,
+    };
+#endif
+
+    lockdep_assert_held(&rwnx_hw->cb_lock);
+    if (!rwnx_hw->cfg_scan_request)
+        return false;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
+    cfg80211_scan_done(rwnx_hw->cfg_scan_request, &info);
+#else
+    cfg80211_scan_done(rwnx_hw->cfg_scan_request, aborted);
+#endif
+    rwnx_hw->cfg_scan_request = NULL;
+    return true;
+}
+
+static bool rwnx_scan_pending_locked(struct rwnx_hw *rwnx_hw, struct wireless_dev *wdev)
+{
+    return rwnx_hw->cfg_scan_request && (!wdev || rwnx_hw->cfg_scan_request->wdev == wdev);
+}
+
+static bool rwnx_scan_pending(struct rwnx_hw *rwnx_hw, struct wireless_dev *wdev)
+{
+    bool pending;
+
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    pending = rwnx_scan_pending_locked(rwnx_hw, wdev);
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+    return pending;
+}
+
+/* End cfg80211's scan, if there is one (on wdev, unless NULL). True if this call ended it. */
+bool rwnx_scan_end(struct rwnx_hw *rwnx_hw, struct wireless_dev *wdev, bool aborted)
+{
+    bool ended = false;
+
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    if (rwnx_scan_pending_locked(rwnx_hw, wdev))
+        ended = rwnx_scan_end_locked(rwnx_hw, aborted);
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+    return ended;
+}
+
 /**
  * int (*ndo_stop)(struct net_device *dev);
  *     This function is called when network device transistions to the down
@@ -1569,18 +1619,7 @@ static int rwnx_close(struct net_device *dev)
     rwnx_radar_cancel_cac(&rwnx_hw->radar);
 
     /* Abort scan request on the vif */
-    if (rwnx_hw->scan_request &&
-        rwnx_hw->scan_request->wdev == &rwnx_vif->wdev) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-        struct cfg80211_scan_info info = {
-            .aborted = true,
-        };
-
-        cfg80211_scan_done(rwnx_hw->scan_request, &info);
-#else
-        cfg80211_scan_done(rwnx_hw->scan_request, true);
-#endif
-        rwnx_hw->scan_request = NULL;
+    if (rwnx_scan_end(rwnx_hw, &rwnx_vif->wdev, true)) {
 		ret = rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
 		mdelay(35);//make sure firmware take affect
 		if (ret) {
@@ -2722,8 +2761,7 @@ static int rwnx_cfg80211_change_iface(struct wiphy *wiphy,
     }
 	if (vif->up) {
 	    /* Abort scan request on the vif */
-	    if (vif->rwnx_hw->scan_request &&
-	        vif->rwnx_hw->scan_request->wdev == &vif->wdev) {
+	    if (rwnx_scan_pending(vif->rwnx_hw, &vif->wdev)) {
 #if 0
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
 	        struct cfg80211_scan_info info = {
@@ -2828,18 +2866,7 @@ static void rwnx_cfgp2p_stop_p2p_device(struct wiphy *wiphy, struct wireless_dev
 	struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
 	struct rwnx_vif *rwnx_vif = container_of(wdev, struct rwnx_vif, wdev);
 	/* Abort scan request on the vif */
-	if (rwnx_hw->scan_request &&
-		rwnx_hw->scan_request->wdev == &rwnx_vif->wdev) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-		struct cfg80211_scan_info info = {
-			.aborted = true,
-		};
-
-		cfg80211_scan_done(rwnx_hw->scan_request, &info);
-#else
-		cfg80211_scan_done(rwnx_hw->scan_request, true);
-#endif
-		rwnx_hw->scan_request = NULL;
+	if (rwnx_scan_end(rwnx_hw, &rwnx_vif->wdev, true)) {
 		ret = rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
 		if (ret){
 			AICWFDBG(LOGERROR, "scanu_cancel fail\n");
@@ -2948,9 +2975,24 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 		return -EBUSY;
 	}
 
-    rwnx_hw->scan_request = request;
+#ifdef CONFIG_SCHED_SCAN
+    if (rwnx_hw->is_sched_scan) {
+        rwnx_hw->scan_request = request;
+        if ((error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request)))
+            rwnx_hw->scan_request = NULL;
+        return error;
+    }
+#endif
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    rwnx_hw->cfg_scan_request = request;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
     if ((error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request))) {
-        rwnx_hw->scan_request = NULL;
+        spin_lock_bh(&rwnx_hw->cb_lock);
+        if (rwnx_hw->cfg_scan_request == request)
+            rwnx_hw->cfg_scan_request = NULL;
+        else
+            error = 0;  /* its end came all the same, and cfg80211 has it */
+        spin_unlock_bh(&rwnx_hw->cb_lock);
         return error;
     }
 
