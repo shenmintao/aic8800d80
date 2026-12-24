@@ -791,7 +791,11 @@ struct rwnx_hw {
 	struct aic_sta aic_table[NX_REMOTE_STA_MAX + NX_VIRT_DEV_MAX];
     #endif
     struct rwnx_survey_info survey[SCAN_CHANNEL_MAX];
-    struct cfg80211_scan_request *scan_request;
+    struct cfg80211_scan_request *scan_request;      /* the driver's own, for a WEXT or scheduled scan */
+    struct cfg80211_scan_request *cfg_scan_request;  /* cfg80211's: under cb_lock, ended by rwnx_scan_end() alone */
+    struct delayed_work scan_watch_work;
+    unsigned long scan_deadline;                     /* in jiffies; under cb_lock */
+    bool scan_cancelling;                            /* the watchdog is cancelling a scan: start no other meanwhile */
 #ifdef CONFIG_SCHED_SCAN
     struct cfg80211_sched_scan_request *sched_scan_req;
 #endif
