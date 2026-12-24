@@ -968,6 +968,9 @@ static int aicwf_set_scan(struct net_device *dev, struct iw_request_info *a,
 
 	}
 
+    if (READ_ONCE(rwnx_hw->scan_cancelling))
+        return -EBUSY;
+
     if (rwnx_hw->wext_scan || rwnx_hw->scanning) {
         AICWFDBG(LOGINFO, "is scanning, abort\n");
 	ret =  rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
