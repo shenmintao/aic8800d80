@@ -469,10 +469,12 @@ static inline int rwnx_rx_csa_counter_ind(struct rwnx_hw *rwnx_hw,
 
     if (found) {
 #ifdef CONFIG_RWNX_FULLMAC
+        spin_lock_bh(&rwnx_hw->cb_lock);
         if (vif->ap.csa)
             vif->ap.csa->count = ind->csa_count;
         else
             netdev_err(vif->ndev, "CSA counter update but no active CSA");
+        spin_unlock_bh(&rwnx_hw->cb_lock);
 
 #endif
     }
@@ -502,12 +504,16 @@ static inline int rwnx_rx_csa_finish_ind(struct rwnx_hw *rwnx_hw,
     if (found) {
         if (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_AP ||
             RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_P2P_GO) {
-            if (vif->ap.csa) {
+            spin_lock_bh(&rwnx_hw->cb_lock);
+            if (!vif->ap.csa) {
+                netdev_err(vif->ndev, "CSA finish indication but no active CSA");
+            } else if (!vif->ap.csa->queued) {
                 vif->ap.csa->status = ind->status;
                 vif->ap.csa->ch_idx = ind->chan_idx;
-                schedule_work(&vif->ap.csa->work);
-            } else
-                netdev_err(vif->ndev, "CSA finish indication but no active CSA");
+                vif->ap.csa->queued = true;
+                queue_delayed_work(rwnx_hw->csa_wq, &vif->ap.csa->work, 0);
+            }
+            spin_unlock_bh(&rwnx_hw->cb_lock);
         } else {
             if (ind->status == 0) {
                 rwnx_chanctx_unlink(vif);
