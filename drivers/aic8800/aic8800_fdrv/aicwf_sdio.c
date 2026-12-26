@@ -19,6 +19,7 @@
 #include "aicwf_sdio.h"
 #include "sdio_host.h"
 #include "rwnx_defs.h"
+#include "rwnx_msg_rx.h"
 #include "rwnx_platform.h"
 #ifdef CONFIG_INGENIC_T20
 #include "mach/jzmmc.h"
@@ -955,6 +956,8 @@ int sdio_busrx_thread(void *data)
             if(bus_if->state == BUS_DOWN_ST)
                 break;
             aicwf_process_rxframes(rx_priv);
+            if (rx_priv->sdiodev->rwnx_hw)
+                rwnx_rx_end_overdue_disconnects(rx_priv->sdiodev->rwnx_hw);
         }
     }
 

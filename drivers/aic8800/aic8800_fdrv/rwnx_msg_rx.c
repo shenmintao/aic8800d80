@@ -1182,11 +1182,8 @@ static void rwnx_connect_timeout(struct net_device *dev)
 }
 
 extern u8 dhcped;
-static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
-                                            struct rwnx_cmd *cmd,
-                                            struct ipc_e2a_msg *msg)
+static int rwnx_sm_disconnected(struct rwnx_hw *rwnx_hw, struct sm_disconnect_ind *ind)
 {
-    struct sm_disconnect_ind *ind = (struct sm_disconnect_ind *)msg->param;
     struct rwnx_vif *rwnx_vif = rwnx_hw->vif_table[ind->vif_idx];
     struct net_device *dev;
 #ifdef AICWF_RX_REORDER
@@ -1298,6 +1295,36 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
     }
 
     return 0;
+}
+
+static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
+                                            struct rwnx_cmd *cmd,
+                                            struct ipc_e2a_msg *msg)
+{
+    return rwnx_sm_disconnected(rwnx_hw, (struct sm_disconnect_ind *)msg->param);
+}
+
+/* The firmware can leave out SM_DISCONNECT_IND, for one after a connect it never answered. Left disconnecting, the vif
+ * would ignore every connect and refuse every disconnect until it was closed. Runs in the thread that handles the
+ * firmware's messages. */
+void rwnx_rx_end_overdue_disconnects(struct rwnx_hw *rwnx_hw)
+{
+    struct rwnx_vif *vif;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(rwnx_hw->vif_table); i++) {
+        struct sm_disconnect_ind ind = { .reason_code = WLAN_REASON_DEAUTH_LEAVING, .vif_idx = i };
+
+        vif = rwnx_hw->vif_table[i];
+        if (!vif || atomic_read(&vif->drv_conn_state) != (int)RWNX_DRV_STATUS_DISCONNECTING ||
+            time_before(jiffies, vif->disconnect_due))
+            continue;
+        AICWFDBG(LOGERROR, "%s vif %d: no SM_DISCONNECT_IND, ending the disconnect\r\n", __func__, i);
+        /* sta.ap is only valid on these: an AP keeps its station list there. */
+        if (vif->wdev.iftype == NL80211_IFTYPE_STATION || vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT)
+            rwnx_sm_disconnected(rwnx_hw, &ind);
+        rwnx_set_conn_state(vif, &vif->drv_conn_state, (int)RWNX_DRV_STATUS_DISCONNECTED);
+    }
 }
 
 static inline int rwnx_rx_sm_external_auth_required_ind(struct rwnx_hw *rwnx_hw,

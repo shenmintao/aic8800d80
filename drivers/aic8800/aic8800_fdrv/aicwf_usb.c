@@ -13,6 +13,7 @@
 #include "aicwf_usb.h"
 #include "rwnx_tx.h"
 #include "rwnx_defs.h"
+#include "rwnx_msg_rx.h"
 #include "usb_host.h"
 #include "rwnx_platform.h"
 #include "rwnx_msg_tx.h"
@@ -1358,6 +1359,12 @@ int usb_busrx_thread(void *data)
             }
 			//rx_priv->rx_thread_working = 1;//AIDEN
             aicwf_process_rxframes(rx_priv);
+#ifdef CONFIG_USB_MSG_IN_EP
+            if (rx_priv->usbdev->msg_in_pipe) /* then the messages have their own thread */
+                continue;
+#endif
+            if (aicwf_usb_msg_ready(rx_priv->usbdev))
+                rwnx_rx_end_overdue_disconnects(rx_priv->usbdev->rwnx_hw);
         }
     }
 
@@ -1403,6 +1410,8 @@ int usb_msg_busrx_thread(void *data)
                 break;
 	    }
             aicwf_process_msg_rxframes(rx_priv);
+            if (aicwf_usb_msg_ready(rx_priv->usbdev))
+                rwnx_rx_end_overdue_disconnects(rx_priv->usbdev->rwnx_hw);
         }
     }
 
