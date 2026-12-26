@@ -1181,6 +1181,18 @@ void rwnx_cfg80211_unlink_bss(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif
 	}
 }
 
+/* A connect that ended with no access point's answer to report: cancelled, or its indication lost. */
+static void rwnx_connect_timeout(struct net_device *dev)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+    cfg80211_connect_timeout(dev, NULL, NULL, 0, GFP_ATOMIC, NL80211_TIMEOUT_UNSPECIFIED);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 7, 0)
+    cfg80211_connect_timeout(dev, NULL, NULL, 0, GFP_ATOMIC);
+#else
+    cfg80211_connect_result(dev, NULL, NULL, 0, NULL, 0, WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
+#endif
+}
+
 extern u8 dhcped;
 static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
                                             struct rwnx_cmd *cmd,
@@ -1197,6 +1209,10 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 
     //RWNX_DBG(RWNX_FN_ENTRY_STR);
     AICWFDBG(LOGINFO, "%s reason code:%d \r\n", __func__, ind->reason_code);
+    if(!rwnx_vif){
+		AICWFDBG(LOGERROR, "%s rwnx_vif is null \r\n", __func__);
+        return 0;
+    }
 	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_DISCONNECTED){
 		AICWFDBG(LOGINFO, "%s, is already disconnected, drop disconnect ind", __func__);
 		return 0;
@@ -1204,12 +1220,23 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 
     dhcped = 0;
 
-    if(!rwnx_vif){
-		AICWFDBG(LOGERROR, "%s rwnx_vif is null \r\n", __func__);
-		//atomic_set(&rwnx_vif->drv_conn_state, RWNX_DRV_STATUS_DISCONNECTED);
+    dev = rwnx_vif->ndev;
+    if (!rwnx_vif->sta.ap) {
+        /* The firmware left an access point whose SM_CONNECT_IND never came: no station to take down. cfg80211 still
+         * waits for the connect's result, or, in a roam, has the connection before it. */
+        if (rwnx_vif->sta.is_roam && (ind->ft_over_ds || ind->reassoc))
+            return 0;
+        AICWFDBG(LOGERROR, "%s no connection was indicated\r\n", __func__);
+        rwnx_external_auth_disable(rwnx_vif);
+        if (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT)
+            rwnx_hw->is_p2p_connected = 0;
+        if (rwnx_vif->up && rwnx_vif->sta.is_roam)
+            cfg80211_disconnected(dev, ind->reason_code, NULL, 0, (ind->reason_code < 1), GFP_ATOMIC);
+        else if (rwnx_vif->up)
+            rwnx_connect_timeout(dev);
+        rwnx_set_conn_state(rwnx_vif, &rwnx_vif->drv_conn_state, (int)RWNX_DRV_STATUS_DISCONNECTED);
         return 0;
     }
-    dev = rwnx_vif->ndev;
 	if (rwnx_vif->sta.is_roam == false) {
 		rwnx_cfg80211_unlink_bss(rwnx_hw, rwnx_vif);
 	} else {

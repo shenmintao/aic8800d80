@@ -3222,6 +3222,10 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
     struct rwnx_vif *rwnx_vif = netdev_priv(dev);
     struct sm_connect_cfm sm_connect_cfm;
     int error = 0;
+    int old_state, new_state, old_ssid_len;
+    bool old_roam;
+    u8 old_bssid[ETH_ALEN];
+    char old_ssid[sizeof(rwnx_vif->sta.ssid)];
     int is_wep = ((sme->crypto.cipher_group == WLAN_CIPHER_SUITE_WEP40) ||
 	                (sme->crypto.cipher_group == WLAN_CIPHER_SUITE_WEP104) ||
 	                (sme->crypto.ciphers_pairwise[0] == WLAN_CIPHER_SUITE_WEP40) ||
@@ -3229,27 +3233,31 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
+    old_state = atomic_read(&rwnx_vif->drv_conn_state);
+    old_roam = rwnx_vif->sta.is_roam;
+    /* Sending the request overwrites these. */
+    memcpy(old_bssid, rwnx_vif->sta.bssid, ETH_ALEN);
+    memcpy(old_ssid, rwnx_vif->sta.ssid, sizeof(old_ssid));
+    old_ssid_len = rwnx_vif->sta.ssid_len;
+
 #if 1
 
-	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_CONNECTED) {
+	if(old_state == (int)RWNX_DRV_STATUS_CONNECTED) {
 		AICWFDBG(LOGDEBUG, "%s this connection is roam \r\n", __func__);
 		rwnx_vif->sta.is_roam = true;
 	}else{
 		rwnx_vif->sta.is_roam = false;
 	}
 
-	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_DISCONNECTING||
-		(int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_CONNECTING) {
+	if(old_state == (int)RWNX_DRV_STATUS_DISCONNECTING ||
+		old_state == (int)RWNX_DRV_STATUS_CONNECTING) {
 		AICWFDBG(LOGERROR, "%s driver is disconnecting or connecting ,return it \r\n", __func__);
 		return 0;
 	}
 #endif
 
-    if(rwnx_vif->sta.is_roam){
-        rwnx_set_conn_state(rwnx_vif, &rwnx_vif->drv_conn_state, (int)RWNX_DRV_STATUS_ROAMING);
-    }else{
-		rwnx_set_conn_state(rwnx_vif, &rwnx_vif->drv_conn_state, (int)RWNX_DRV_STATUS_CONNECTING);
-    }
+    new_state = rwnx_vif->sta.is_roam ? (int)RWNX_DRV_STATUS_ROAMING : (int)RWNX_DRV_STATUS_CONNECTING;
+    rwnx_set_conn_state(rwnx_vif, &rwnx_vif->drv_conn_state, new_state);
 
 
     if(is_wep) {
@@ -3303,7 +3311,8 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
     else if ((sme->auth_type == NL80211_AUTHTYPE_SAE) &&
              !(sme->flags & CONNECT_REQ_EXTERNAL_AUTH_SUPPORT)) {
         netdev_err(dev, "Doesn't support SAE without external authentication\n");
-        return -EINVAL;
+        error = -EINVAL;
+        goto refused;
     }
 #endif
 
@@ -3319,7 +3328,7 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
 
     /* Forward the information to the LMAC */
     if ((error = rwnx_send_sm_connect_req(rwnx_hw, rwnx_vif, sme, &sm_connect_cfm)))
-        return error;
+        goto refused;
 
     // Check the status
     switch (sm_connect_cfm.status)
@@ -3338,6 +3347,32 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
             break;
     }
 
+    if (!error)
+        return 0;
+
+refused:
+    /* No SM_CONNECT_IND follows a refused connect. Left connecting, the vif would refuse every scan and ignore every
+     * later connect until it was closed. A refused roam stays connected, unless that connection ended meanwhile. An
+     * indication may have moved the state on already: then leave it.
+     * The connection that stays, or the roam still under way, keeps its own BSSID and SSID: its disconnect looks them
+     * up in the scan cache. */
+    spin_lock_bh(&rwnx_vif->conn_state_lock);
+    rwnx_vif->sta.is_roam = old_roam;
+    if (old_state == (int)RWNX_DRV_STATUS_ROAMING ||
+        (old_state == (int)RWNX_DRV_STATUS_CONNECTED && rwnx_vif->sta.ap)) {
+        memcpy(rwnx_vif->sta.bssid, old_bssid, ETH_ALEN);
+        memcpy(rwnx_vif->sta.ssid, old_ssid, sizeof(old_ssid));
+        rwnx_vif->sta.ssid_len = old_ssid_len;
+#ifdef CONFIG_USE_WIRELESS_EXT
+        memcpy(rwnx_hw->wext_essid, old_ssid, sizeof(rwnx_hw->wext_essid));
+#endif
+    }
+    if (atomic_read(&rwnx_vif->drv_conn_state) == new_state) {
+        if (old_state == (int)RWNX_DRV_STATUS_CONNECTED && !rwnx_vif->sta.ap)
+            old_state = (int)RWNX_DRV_STATUS_DISCONNECTED;
+        atomic_set(&rwnx_vif->drv_conn_state, old_state);
+    }
+    spin_unlock_bh(&rwnx_vif->conn_state_lock);
     return error;
 }
 
