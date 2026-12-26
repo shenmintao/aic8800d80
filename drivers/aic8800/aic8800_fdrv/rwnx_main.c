@@ -3354,10 +3354,12 @@ refused:
     /* No SM_CONNECT_IND follows a refused connect. Left connecting, the vif would refuse every scan and ignore every
      * later connect until it was closed. A refused roam stays connected, unless that connection ended meanwhile. An
      * indication may have moved the state on already: then leave it.
-     * The connection that stays keeps its own BSSID and SSID: its disconnect looks them up in the scan cache. */
+     * The connection that stays, or the roam still under way, keeps its own BSSID and SSID: its disconnect looks them
+     * up in the scan cache. */
     spin_lock_bh(&rwnx_vif->conn_state_lock);
     rwnx_vif->sta.is_roam = old_roam;
-    if (old_state == (int)RWNX_DRV_STATUS_CONNECTED && rwnx_vif->sta.ap) {
+    if (old_state == (int)RWNX_DRV_STATUS_ROAMING ||
+        (old_state == (int)RWNX_DRV_STATUS_CONNECTED && rwnx_vif->sta.ap)) {
         memcpy(rwnx_vif->sta.bssid, old_bssid, ETH_ALEN);
         memcpy(rwnx_vif->sta.ssid, old_ssid, sizeof(old_ssid));
         rwnx_vif->sta.ssid_len = old_ssid_len;
