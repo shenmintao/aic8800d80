@@ -141,6 +141,8 @@ int aicwf_rwnx_usb_platform_init(struct aic_usb_dev *usbdev)
 
 //    rwnx_plat->pci_dev = pci_dev;
     rwnx_plat->usbdev = usbdev;
+    usbdev->plat = rwnx_plat;
+    rwnx_plat_add(rwnx_plat);
 
     ret = rwnx_platform_init(rwnx_plat, &drvdata);
     /* rwnx_hw and its vifs exist only once rwnx_platform_init has returned 0. */
@@ -153,5 +155,15 @@ int aicwf_rwnx_usb_platform_init(struct aic_usb_dev *usbdev)
         rwnx_plat->deinit(rwnx_plat);
 #endif
     return ret;
+}
+
+/* Once nothing uses it any more: after the teardown, or after a failed probe. */
+void aicwf_rwnx_usb_platform_free(struct aic_usb_dev *usbdev)
+{
+    if (!usbdev->plat)
+        return;
+    rwnx_plat_del(usbdev->plat);
+    kfree(usbdev->plat);
+    usbdev->plat = NULL;
 }
 

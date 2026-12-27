@@ -50,6 +50,41 @@ static inline struct inode *file_inode(const struct file *f)
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)) */
 struct rwnx_plat *g_rwnx_plat = NULL;
 
+static LIST_HEAD(rwnx_plats);
+static DEFINE_MUTEX(rwnx_plats_lock);
+
+void rwnx_plat_add(struct rwnx_plat *rwnx_plat)
+{
+    mutex_lock(&rwnx_plats_lock);
+    list_add(&rwnx_plat->list, &rwnx_plats);
+    mutex_unlock(&rwnx_plats_lock);
+}
+
+/* g_rwnx_plat is the adapter probed last. When that one goes, it must point to one that is still there. */
+void rwnx_plat_del(struct rwnx_plat *rwnx_plat)
+{
+    mutex_lock(&rwnx_plats_lock);
+    list_del(&rwnx_plat->list);
+    if (g_rwnx_plat == rwnx_plat)
+        g_rwnx_plat = list_first_entry_or_null(&rwnx_plats, struct rwnx_plat, list);
+    mutex_unlock(&rwnx_plats_lock);
+}
+
+struct rwnx_plat *rwnx_plat_first_enabled(void)
+{
+    struct rwnx_plat *rwnx_plat, *found = NULL;
+
+    mutex_lock(&rwnx_plats_lock);
+    list_for_each_entry(rwnx_plat, &rwnx_plats, list) {
+        if (rwnx_plat->enabled) {
+            found = rwnx_plat;
+            break;
+        }
+    }
+    mutex_unlock(&rwnx_plats_lock);
+    return found;
+}
+
 #define FW_PATH_MAX_LEN 200
 extern char aic_fw_path[FW_PATH_MAX_LEN];
 
