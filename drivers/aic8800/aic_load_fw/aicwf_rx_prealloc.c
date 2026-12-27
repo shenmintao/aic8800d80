@@ -26,12 +26,15 @@ int aicwf_rxbuff_size_get(void)
     return aic_rxbuff_size;
 }
 
+/* One pool for every adapter, so one lock. The callers pass their own adapter's, which guards nothing here. */
+static DEFINE_SPINLOCK(aic_rx_buff_lock);
+
 struct rx_buff *aicwf_prealloc_rxbuff_alloc(spinlock_t *lock) 
 {
     unsigned long flags;
     struct rx_buff *rxbuff = NULL;
 
-    spin_lock_irqsave(lock, flags);
+    spin_lock_irqsave(&aic_rx_buff_lock, flags);
     rx_buff_list_ava = atomic_read(&aic_rx_buff_list.rxbuff_list_len);
     if(rx_buff_list_ava < 10){
         AICWFDBG(LOGERROR, "%s WARNING rxbuff is running out %d\r\n", __func__,
@@ -41,7 +44,7 @@ struct rx_buff *aicwf_prealloc_rxbuff_alloc(spinlock_t *lock)
     }
 
     if (list_empty(&aic_rx_buff_list.rxbuff_list)) {
-        spin_unlock_irqrestore(lock, flags);
+        spin_unlock_irqrestore(&aic_rx_buff_lock, flags);
         AICWFDBG(LOGERROR, "%s %d, rxbuff list is empty\r\n", __func__, __LINE__);
         return NULL;
     } else {
@@ -50,7 +53,7 @@ struct rx_buff *aicwf_prealloc_rxbuff_alloc(spinlock_t *lock)
 		list_del_init(&rxbuff->queue);
         atomic_dec(&aic_rx_buff_list.rxbuff_list_len);
 	}
-    spin_unlock_irqrestore(lock, flags);
+    spin_unlock_irqrestore(&aic_rx_buff_lock, flags);
     //printk("len:%d\n", aic_rx_buff_list.rxbuff_list_len);
     memset(rxbuff->data, 0, aic_rxbuff_size);
     rxbuff->len = 0;
@@ -65,11 +68,11 @@ void aicwf_prealloc_rxbuff_free(struct rx_buff *rxbuff, spinlock_t *lock)
 {
     unsigned long flags;
 
-    spin_lock_irqsave(lock, flags);
+    spin_lock_irqsave(&aic_rx_buff_lock, flags);
 	list_add_tail(&rxbuff->queue, &aic_rx_buff_list.rxbuff_list);
 	atomic_inc(&aic_rx_buff_list.rxbuff_list_len);
     rx_buff_list_ava = atomic_read(&aic_rx_buff_list.rxbuff_list_len);
-    spin_unlock_irqrestore(lock, flags);
+    spin_unlock_irqrestore(&aic_rx_buff_lock, flags);
 }
 
 int aicwf_prealloc_init(void)

@@ -9227,6 +9227,7 @@ void aic_ipc_setting(struct rwnx_vif *rwnx_vif){
 extern int get_adap_test(void);
 
 extern void *aicwf_prealloc_txq_alloc(size_t size);
+extern void aicwf_prealloc_txq_put(void *txq);
 extern char default_ccode[];
 int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
 {
@@ -9355,6 +9356,10 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 
 #ifdef CONFIG_PREALLOC_TXQ
     rwnx_hw->txq = (struct rwnx_txq*)aicwf_prealloc_txq_alloc(sizeof(struct rwnx_txq)*NX_NB_TXQ);
+    if (!rwnx_hw->txq) {
+        ret = -ENOMEM;
+        goto err_cache;
+    }
 #endif
 
     for (i = 0; i < NX_NB_TXQ; i++) {
@@ -9764,6 +9769,9 @@ err_cache:
 #ifdef AICWF_USB_SUPPORT
     WRITE_ONCE(rwnx_hw->usbdev->rwnx_hw, NULL);
 #endif
+#ifdef CONFIG_PREALLOC_TXQ
+    aicwf_prealloc_txq_put(rwnx_hw->txq);
+#endif
     wiphy_free(wiphy);
 err_out:
     return ret;
@@ -9856,6 +9864,10 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 #endif
     aicwf_wakeup_lock_deinit(rwnx_hw);
 
+#ifdef CONFIG_PREALLOC_TXQ
+    aicwf_prealloc_txq_put(rwnx_hw->txq);
+    rwnx_hw->txq = NULL;
+#endif
 	if(rwnx_hw->wiphy){
     	wiphy_free(rwnx_hw->wiphy);
 	}
