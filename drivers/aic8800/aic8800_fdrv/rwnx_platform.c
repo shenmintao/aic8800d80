@@ -2574,12 +2574,12 @@ void get_userconfig_txpwr_loss(txpwr_loss_conf_t *txpwr_loss)
 				txpwr_loss->loss_enable_2g4, txpwr_loss->loss_value_2g4,
 				txpwr_loss->loss_enable_5g, txpwr_loss->loss_value_5g);
 }
-s8_l get_txpwr_max(s8_l power)
+s8_l get_txpwr_max(struct rwnx_hw *rwnx_hw, s8_l power)
 {
 	int i=0;
 
-	if(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D81X2 ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D89X2 ){
+	if(rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D81X2 ||
+		rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D89X2 ){
 		for (i = 0; i <= 11; i++){
 			if(power < userconfig_info.txpwr_lvl_v4.pwrlvl_11b_11ag_2g4[i])
 				power = userconfig_info.txpwr_lvl_v4.pwrlvl_11b_11ag_2g4[i];
@@ -2614,8 +2614,8 @@ s8_l get_txpwr_max(s8_l power)
 			power += userconfig_info.txpwr_loss.loss_value_2g4;
 		}
 	}
-	else if (g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D81 ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D80N){
+	else if (rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D81 ||
+		rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D80N){
 		for (i = 0; i <= 11; i++){
 			if(power < userconfig_info.txpwr_lvl_v3.pwrlvl_11b_11ag_2g4[i])
 				power = userconfig_info.txpwr_lvl_v3.pwrlvl_11b_11ag_2g4[i];
@@ -2650,7 +2650,7 @@ s8_l get_txpwr_max(s8_l power)
 				power += userconfig_info.txpwr_loss.loss_value_2g4;
 		}
 
-	}else if(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC || g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW){
+	}else if(rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DC || rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DW){
 		for (i = 0; i <= 11; i++){
 			if(power < userconfig_info.txpwr_lvl_v2.pwrlvl_11b_11ag_2g4[i])
 				power = userconfig_info.txpwr_lvl_v2.pwrlvl_11b_11ag_2g4[i];

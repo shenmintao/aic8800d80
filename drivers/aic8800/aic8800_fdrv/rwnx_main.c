@@ -1974,9 +1974,7 @@ static struct rwnx_vif *rwnx_interface_add(struct rwnx_hw *rwnx_hw,
     int i;
     int nx_nb_ndev_txq = NX_NB_NDEV_TXQ;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-		((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
 		    nx_nb_ndev_txq = NX_NB_NDEV_TXQ_FOR_OLD_IC;
     }
 
@@ -2327,10 +2325,13 @@ void rssi_update_txpwrloss(struct rwnx_sta *sta, s8_l rssi, struct rwnx_vif *vif
 void aicwf_txpwer_per_sta_worker(struct work_struct *work)
 {
 	struct rwnx_sta *sta;
+	struct rwnx_hw *rwnx_hw;
 	sta = container_of(work, struct rwnx_sta, per_pwr_work);
+	/* The station is sta_table[sta_idx] of its own adapter. */
+	rwnx_hw = container_of(sta - sta->sta_idx, struct rwnx_hw, sta_table[0]);
 
 	AICWFDBG(LOGINFO, "per_sta_worker: idx: %d\n", sta->sta_idx);
-	rwnx_send_txpwr_per_sta_req(g_rwnx_plat->usbdev->rwnx_hw, sta);
+	rwnx_send_txpwr_per_sta_req(rwnx_hw, sta);
 }
 #endif
 
@@ -4828,7 +4829,7 @@ unsigned int link_id,
     s8 pwr = 0;
     int res = 0;
 
-	*mbm = get_txpwr_max(pwr);
+	*mbm = get_txpwr_max(wiphy_priv(wiphy), pwr);
 
     return res;
 }
@@ -8891,6 +8892,7 @@ static void system_config_8800(struct rwnx_hw *rwnx_hw){
         return;
     }
     chip_id = (u8)(rd_mem_addr_cfm.memdata >> 16);
+    rwnx_hw->chip_rev = chip_id;
     //printk("%x=%x\n", rd_mem_addr_cfm.memaddr, rd_mem_addr_cfm.memdata);
     ret = rwnx_send_dbg_mem_read_req(rwnx_hw, 0x00000004, &rd_mem_addr_cfm);
     if (ret) {
@@ -9253,11 +9255,6 @@ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
 
-if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-    ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-    g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
-        nx_remote_sta_max = NX_REMOTE_STA_MAX_FOR_OLD_IC;
-}
 
 
 //#ifndef CONFIG_RFTEST
@@ -9348,6 +9345,8 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 	rwnx_hw->last_time = ktime_get();
 	memset(rwnx_hw->last_alpha2, 0, sizeof(rwnx_hw->last_alpha2));
 
+    if (rwnx_old_ic(rwnx_hw))
+        nx_remote_sta_max = NX_REMOTE_STA_MAX_FOR_OLD_IC;
     for (i = 0; i < NX_VIRT_DEV_MAX + nx_remote_sta_max; i++){
         rwnx_hw->avail_idx_map |= BIT(i);
     }

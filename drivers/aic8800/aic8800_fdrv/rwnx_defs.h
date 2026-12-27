@@ -779,6 +779,7 @@ struct sta_tx_flowctrl {
 
 struct rwnx_hw {
     struct rwnx_mod_params *mod_params;
+    u8 chip_rev; /* 0 until system_config() has read it */
     struct device *dev;
 #ifdef AICWF_SDIO_SUPPORT
     struct aic_sdio_dev *sdiodev;
@@ -950,13 +951,19 @@ void rwnx_chanctx_link(struct rwnx_vif *vif, u8 idx,
 void rwnx_chanctx_unlink(struct rwnx_vif *vif);
 int  rwnx_chanctx_valid(struct rwnx_hw *rwnx_hw, u8 idx);
 
-extern u8 chip_id;
-static inline bool is_multicast_sta(int sta_idx)
+/* By the adapter's own chip: another adapter on the same driver can have a different one. */
+static inline bool rwnx_old_ic(struct rwnx_hw *rwnx_hw)
+{
+    u16 chipid = rwnx_hw->usbdev->chipid;
+
+    return chipid == PRODUCT_ID_AIC8801 ||
+           ((chipid == PRODUCT_ID_AIC8800DC || chipid == PRODUCT_ID_AIC8800DW) && rwnx_hw->chip_rev < 3);
+}
+
+static inline bool is_multicast_sta(struct rwnx_hw *rwnx_hw, int sta_idx)
 {
 
-	if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) || 
-		((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+	if (rwnx_old_ic(rwnx_hw)) {
 		return (sta_idx >= NX_REMOTE_STA_MAX_FOR_OLD_IC);
 	}else{
 		return (sta_idx >= NX_REMOTE_STA_MAX);
