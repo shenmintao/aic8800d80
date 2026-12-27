@@ -6820,6 +6820,7 @@ static struct cfg80211_ops rwnx_cfg80211_ops = {
     .get_tx_power = rwnx_cfg80211_get_tx_power,
     .set_power_mgmt = rwnx_cfg80211_set_power_mgmt,
     .get_station = rwnx_cfg80211_get_station,
+    .dump_station = rwnx_cfg80211_dump_station,
     .remain_on_channel = rwnx_cfg80211_remain_on_channel,
     .cancel_remain_on_channel = rwnx_cfg80211_cancel_remain_on_channel,
     .dump_survey = rwnx_cfg80211_dump_survey,
@@ -6938,8 +6939,6 @@ static void rwnx_enable_mesh(struct rwnx_hw *rwnx_hw)
     if (!rwnx_mod_params.mesh)
         return;
 
-    rwnx_cfg80211_ops.get_station = rwnx_cfg80211_get_station;
-    rwnx_cfg80211_ops.dump_station = rwnx_cfg80211_dump_station;
     rwnx_cfg80211_ops.add_mpath = rwnx_cfg80211_add_mpath;
     rwnx_cfg80211_ops.del_mpath = rwnx_cfg80211_del_mpath;
     rwnx_cfg80211_ops.change_mpath = rwnx_cfg80211_change_mpath;
