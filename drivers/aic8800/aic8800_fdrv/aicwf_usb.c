@@ -2551,7 +2551,7 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
         AICWFDBG(LOGERROR, "aicwf_rwnx_usb_platform_init err %d\n", ret);
         goto out_free_bus;
     }
-    aicwf_hostif_ready();
+    aicwf_hostif_ready(usb_dev->plat);
 
 #ifdef CONFIG_GPIO_WAKEUP
 	rwnx_register_hostwake_irq(usb_dev->dev);
@@ -2561,6 +2561,7 @@ static int aicwf_usb_probe(struct usb_interface *intf, const struct usb_device_i
 
 out_free_bus:
     aicwf_bus_deinit(dev);
+    aicwf_rwnx_usb_platform_free(usb_dev);
     kfree(bus_if);
 out_free_usb:
     aicwf_usb_deinit(usb_dev);
@@ -2579,15 +2580,13 @@ static void aicwf_usb_disconnect(struct usb_interface *intf)
             (struct aic_usb_dev *) usb_get_intfdata(intf);
     AICWFDBG(LOGINFO, "%s Enter\r\n", __func__);
 
-	if(g_rwnx_plat->wait_disconnect_cb == false){
-		atomic_set(&aicwf_deinit_atomic, 0);
-		down(&aicwf_deinit_sem);
-	}
-
     if (!usb_dev){
 		AICWFDBG(LOGERROR, "%s usb_dev is null \r\n", __func__);
         return;
     }
+
+	atomic_set(&aicwf_deinit_atomic, 0);
+	down(&aicwf_deinit_sem);
 
 #if 0
 	if(timer_pending(&usb_dev->rwnx_hw->p2p_alive_timer) && usb_dev->rwnx_hw->is_p2p_alive == 1){
@@ -2602,6 +2601,7 @@ static void aicwf_usb_disconnect(struct usb_interface *intf)
 	rwnx_unregister_hostwake_irq(usb_dev->dev);
 #endif
 
+    aicwf_rwnx_usb_platform_free(usb_dev);
     kfree(usb_dev->bus_if);
     vfree(usb_dev->usb_tx_buf);
     vfree(usb_dev->usb_rx_buf);
@@ -2653,7 +2653,7 @@ static int aicwf_usb_resume(struct usb_interface *intf)
 
         if (usb_dev->state != USB_UP_ST){
             aicwf_bus_start(usb_dev->bus_if);
-            g_rwnx_plat->wait_disconnect_cb = false;
+            usb_dev->plat->wait_disconnect_cb = false;
         }
 
     list_for_each_entry_safe(rwnx_vif, tmp, &usb_dev->rwnx_hw->vifs, list) {
@@ -2750,6 +2750,7 @@ void aicwf_usb_register(void)
 void aicwf_usb_exit(void)
 {
     int retry = 5;
+    struct rwnx_plat *rwnx_plat;
     AICWFDBG(LOGINFO, "%s Enter\r\n", __func__);
 
     AICWFDBG(LOGDEBUG, "%s in_interrupt:%d in_softirq:%d in_atomic:%d\r\n", __func__, (int)in_interrupt(), (int)in_softirq(), (int)in_atomic());
@@ -2770,20 +2771,15 @@ void aicwf_usb_exit(void)
 		goto deregister;
 	}
 
-	if(g_rwnx_plat){
-		g_rwnx_plat->wait_disconnect_cb = false;
-	}
-	
-
-
-	if(!g_rwnx_plat || !g_rwnx_plat->enabled){
-		AICWFDBG(LOGINFO, "g_rwnx_plat is not ready. waiting for 500ms\r\n");
+	if(!rwnx_plat_first_enabled()){
+		AICWFDBG(LOGINFO, "no adapter is ready. waiting for 500ms\r\n");
 		mdelay(500);
 	}
 
-#if 1
-    if (g_rwnx_plat && g_rwnx_plat->enabled && g_rwnx_plat->usbdev) {
-        struct aic_usb_dev *usb = g_rwnx_plat->usbdev;
+    /* Every adapter, while its USB endpoints still work: usb_deregister() shuts them before it calls disconnect.
+     * rwnx_platform_deinit() clears enabled, and disconnect waits for aicwf_deinit_sem before it frees one. */
+    while ((rwnx_plat = rwnx_plat_first_enabled())) {
+        struct aic_usb_dev *usb = rwnx_plat->usbdev;
 
 #ifdef CONFIG_RWNX_FULLMAC
         /* A live module unload still needs the firmware stop confirmation. */
@@ -2801,7 +2797,6 @@ void aicwf_usb_exit(void)
             usb->rx_priv = NULL;
         }
     }
-#endif
 
 	up(&aicwf_deinit_sem);
 	atomic_set(&aicwf_deinit_atomic, 1);
@@ -2809,12 +2804,9 @@ void aicwf_usb_exit(void)
 deregister:
 	AICWFDBG(LOGINFO, "%s usb_deregister \r\n", __func__);
 
+    /* Frees each adapter's rwnx_plat in its disconnect. */
     usb_deregister(&aicwf_usbdrvr);
-	//mdelay(500);
-	if(g_rwnx_plat){
-    	kfree(g_rwnx_plat);
-	}
-	
+
 	AICWFDBG(LOGINFO, "%s exit\r\n", __func__);
 
 }

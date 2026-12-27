@@ -2919,7 +2919,7 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 		return -EBUSY;
 	}
 
-	if(g_rwnx_plat->wait_disconnect_cb == true){
+	if(rwnx_hw->plat->wait_disconnect_cb == true){
 		AICWFDBG(LOGERROR, "%s wait usb disconnect return busy\r\n", __func__);
 		return -EBUSY;
 	}
@@ -9728,9 +9728,9 @@ struct completion hostif_register_done;
 
 #define REGISTRATION_TIMEOUT                     9000
 
-void aicwf_hostif_ready(void)
+void aicwf_hostif_ready(struct rwnx_plat *rwnx_plat)
 {
-	g_rwnx_plat->enabled = true;
+	rwnx_plat->enabled = true;
 	complete(&hostif_register_done);
 }
 

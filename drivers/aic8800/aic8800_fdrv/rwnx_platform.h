@@ -124,6 +124,7 @@ struct rwnx_plat {
 #endif
     bool enabled;
     bool wait_disconnect_cb;
+    struct list_head list; /* in rwnx_plats: every adapter the driver has */
 
     int (*enable)(struct rwnx_hw *rwnx_hw);
     int (*disable)(struct rwnx_hw *rwnx_hw);
@@ -146,6 +147,9 @@ struct rwnx_plat {
     writel(val, plat->get_address(plat, base, offset))
 
 extern struct rwnx_plat *g_rwnx_plat;
+void rwnx_plat_add(struct rwnx_plat *rwnx_plat);
+void rwnx_plat_del(struct rwnx_plat *rwnx_plat);
+struct rwnx_plat *rwnx_plat_first_enabled(void);
 
 int rwnx_platform_init(struct rwnx_plat *rwnx_plat, void **platform_data);
 void rwnx_platform_deinit(struct rwnx_hw *rwnx_hw);

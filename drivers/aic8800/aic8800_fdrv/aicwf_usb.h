@@ -148,6 +148,7 @@ struct aicwf_usb_buf {
 
 struct aic_usb_dev {
     struct rwnx_hw *rwnx_hw;
+    struct rwnx_plat *plat;
     struct aicwf_bus *bus_if;
     struct usb_device *udev;
     struct device *dev;
@@ -259,7 +260,7 @@ void rwnx_stop_sta_all_queues(void *sta, struct rwnx_hw *rwnx_hw);
 void rwnx_wake_sta_all_queues(void *sta, struct rwnx_hw *rwnx_hw);
 void aicwf_usb_cancel_all_urbs(struct aic_usb_dev *usb_dev);
 
-extern void aicwf_hostif_ready(void);
+extern void aicwf_hostif_ready(struct rwnx_plat *rwnx_plat);
 
 #endif /* AICWF_USB_SUPPORT */
 #endif /* _AICWF_USB_H_       */
