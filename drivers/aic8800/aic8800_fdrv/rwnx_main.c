@@ -6152,8 +6152,9 @@ static int rwnx_cfg80211_get_station(struct wiphy *wiphy,
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_P2P_CLIENT)) {
-        if (vif->sta.ap && ether_addr_equal(vif->sta.ap->mac_addr, mac))
-            sta = vif->sta.ap;
+        sta = smp_load_acquire(&vif->sta.ap);
+        if (sta && !ether_addr_equal(sta->mac_addr, mac))
+            sta = NULL;
     }
     else
     {
@@ -6209,8 +6210,8 @@ static int rwnx_cfg80211_dump_station(struct wiphy *wiphy,
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_CLIENT)) {
-        if (idx == 0 && rwnx_vif->up && rwnx_vif->sta.ap)
-            sta = rwnx_vif->sta.ap;
+        if (idx == 0 && rwnx_vif->up)
+            sta = smp_load_acquire(&rwnx_vif->sta.ap);
     } else {
         spin_lock_bh(&rwnx_vif->rwnx_hw->cb_lock);
         list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
