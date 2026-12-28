@@ -800,6 +800,7 @@ struct rwnx_hw {
     struct delayed_work scan_watch_work;
     unsigned long scan_deadline;                     /* in jiffies; under cb_lock */
     bool scan_cancelling;                            /* the watchdog is cancelling a scan: start no other meanwhile */
+    bool scan_end_seen;                              /* the firmware's SCANU_START_CFM came since the cancelling began */
 #ifdef CONFIG_SCHED_SCAN
     struct cfg80211_sched_scan_request *sched_scan_req;
 #endif

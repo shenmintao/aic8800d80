@@ -88,6 +88,8 @@ void aicwf_p2p_alive_timeout(ulong data);
 #else
 void aicwf_p2p_alive_timeout(struct timer_list *t);
 #endif
+void rwnx_scan_watch_start(struct rwnx_hw *rwnx_hw);
+void rwnx_scan_watch_stop(struct rwnx_hw *rwnx_hw);
 bool rwnx_scan_end(struct rwnx_hw *rwnx_hw, struct wireless_dev *wdev, bool aborted);
 int rwnx_send_check_p2p(struct cfg80211_scan_request *param);
 void apm_staloss_work_process(struct work_struct *work);

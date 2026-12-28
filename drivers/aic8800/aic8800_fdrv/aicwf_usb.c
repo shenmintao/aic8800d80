@@ -13,6 +13,7 @@
 #include "aicwf_usb.h"
 #include "rwnx_tx.h"
 #include "rwnx_defs.h"
+#include "rwnx_main.h"
 #include "usb_host.h"
 #include "rwnx_platform.h"
 #include "rwnx_msg_tx.h"
@@ -2790,6 +2791,7 @@ void aicwf_usb_exit(void)
     while ((rwnx_plat = rwnx_plat_first_enabled())) {
         struct aic_usb_dev *usb = rwnx_plat->usbdev;
 
+        rwnx_scan_watch_stop(usb->rwnx_hw);
 #ifdef CONFIG_RWNX_FULLMAC
         /* A live module unload still needs the firmware stop confirmation. */
         if (READ_ONCE(usb->state) == USB_UP_ST) {
