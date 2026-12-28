@@ -346,9 +346,14 @@ static void cmd_mgr_reset_device(struct rwnx_cmd_mgr *cmd_mgr)
     /* The chip has left the bus by itself, during a probe for one: it comes back clean, owed no reset or reboot. */
     if (usbdev->udev->state == USB_STATE_NOTATTACHED)
         return;
-    /* During a probe the USB core skips a queued reset: the failed probe has unbound the interface by then. */
-    if (usbdev->intf->condition == USB_INTERFACE_BINDING)
+    /* Not while the interface is being bound or unbound: the USB core skips the reset, or the driver is going. */
+    if (usbdev->intf->condition != USB_INTERFACE_BOUND)
         return;
+#ifdef MODULE
+    /* Unloading: the last commands go out with the interface still bound (aicwf_usb_exit). */
+    if (!module_is_live(THIS_MODULE))
+        return;
+#endif
     spin_lock_bh(&aicwf_ports_lock);
     port = aicwf_port_find(usbdev->udev);
     if (port) {
