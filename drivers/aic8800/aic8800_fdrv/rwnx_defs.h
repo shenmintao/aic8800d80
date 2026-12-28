@@ -328,7 +328,10 @@ struct rwnx_csa {
     int count;
     int status;
     int ch_idx;
-    struct work_struct work;
+    struct rwnx_hw *rwnx_hw;
+    bool cancelled;             /* under the wiphy lock (before 5.12: rtnl): the vif is not to be touched any more */
+    bool queued;                /* under cb_lock: the switch is over, and its work has the CSA */
+    struct delayed_work work;   /* never delayed: cancel_work() is too new */
 };
 
 struct apm_probe_sta {
@@ -458,7 +461,7 @@ struct rwnx_vif {
             #if (defined CONFIG_HE_FOR_OLD_KERNEL) || (defined CONFIG_VHT_FOR_OLD_KERNEL)
 			u8 aic_index;
             #endif
-            struct rwnx_csa *csa;
+            struct rwnx_csa *csa;      /* set and cleared under cb_lock */
 
             struct list_head mpath_list; /* List of Mesh Paths used on this interface */
             struct list_head proxy_list; /* List of Proxies Information used on this interface */
@@ -813,6 +816,7 @@ struct rwnx_hw {
 
     spinlock_t tx_lock;
     spinlock_t cb_lock;
+    struct workqueue_struct *csa_wq;
     struct mutex mutex;                         /* per-device perimeter lock */
 
     struct tasklet_struct task;
