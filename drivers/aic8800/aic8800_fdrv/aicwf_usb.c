@@ -282,6 +282,9 @@ static void aicwf_usb_rx_complete(struct urb *urb)
         aicwf_prealloc_rxbuff_free(rx_buff, &rx_priv->rxbuff_lock);
         aicwf_usb_rx_buf_put(usb_dev, usb_buf);
         AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready \r\n");
+        /* Data left from before the probe: keep receiving. After an error, don't: the device may be gone. */
+        if (!urb->status)
+            aicwf_usb_rx_submit_all_urb_(usb_dev);
         return;
     }
 
@@ -357,6 +360,9 @@ static void aicwf_usb_rx_complete(struct urb *urb)
 		aicwf_dev_skb_free(skb);
         aicwf_usb_rx_buf_put(usb_dev, usb_buf);
 		AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready \r\n");
+		/* Data left from before the probe: keep receiving. After an error, don't: the device may be gone. */
+		if (!urb->status)
+			aicwf_usb_rx_submit_all_urb_(usb_dev);
 		return;
 	}
 
@@ -830,14 +836,15 @@ static int aicwf_usb_submit_rx_urb(struct aic_usb_dev *usb_dev,
 static void aicwf_usb_rx_submit_all_urb(struct aic_usb_dev *usb_dev)
 {
     struct aicwf_usb_buf *usb_buf;
-//	int i = 0;
+    int i;
 
     if (usb_dev->state != USB_UP_ST) {
         AICWFDBG(LOGERROR, "bus is not up=%d\n", usb_dev->state);
         return;
     }
 
-    while((usb_buf = aicwf_usb_rx_buf_get(usb_dev)) != NULL) {
+    /* Each buffer once: with the device gone a URB can fail, and give its buffer back, before the next is submitted. */
+    for (i = 0; i < AICWF_USB_RX_URBS && (usb_buf = aicwf_usb_rx_buf_get(usb_dev)) != NULL; i++) {
         if (aicwf_usb_submit_rx_urb(usb_dev, usb_buf)) {
             AICWFDBG(LOGERROR, "sub rx fail\n");
             return;
@@ -901,13 +908,15 @@ static int aicwf_usb_submit_msg_rx_urb(struct aic_usb_dev *usb_dev,
 static void aicwf_usb_msg_rx_submit_all_urb(struct aic_usb_dev *usb_dev)
 {
     struct aicwf_usb_buf *usb_buf;
+    int i;
 
     if (usb_dev->state != USB_UP_ST) {
         AICWFDBG(LOGERROR, "bus is not up=%d\n", usb_dev->state);
         return;
     }
 
-    while((usb_buf = aicwf_usb_msg_rx_buf_get(usb_dev)) != NULL) {
+    /* Each buffer once, as for the data URBs. */
+    for (i = 0; i < AICWF_USB_MSG_RX_URBS && (usb_buf = aicwf_usb_msg_rx_buf_get(usb_dev)) != NULL; i++) {
         int ret = aicwf_usb_submit_msg_rx_urb(usb_dev, usb_buf);
 
         if (ret) {
