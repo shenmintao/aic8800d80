@@ -954,11 +954,15 @@ void rwnx_cmd_mgr_init(struct rwnx_cmd_mgr *cmd_mgr)
 
 /* Before the platform goes (rwnx_cfg80211_deinit(), and its init's failure path): no command taken any more, those
  * queued woken, and the command worker finished, while rwnx_hw and its wakeup sources, which the worker uses, are
- * still there. */
+ * still there. A timeout meanwhile neither marks the manager crashed nor resets the device. */
 void rwnx_cmd_mgr_quiesce(struct rwnx_cmd_mgr *cmd_mgr)
 {
     if (!cmd_mgr || !cmd_mgr->cmd_wq)
         return;
+#ifdef AICWF_USB_SUPPORT
+    /* Again, as aicwf_bus_deinit() did: a connect confirmed since may have started it. None can start now. */
+    aicwf_join_watch_cancel(container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr));
+#endif
     cmd_mgr->drain(cmd_mgr);
     flush_workqueue(cmd_mgr->cmd_wq);
 }
