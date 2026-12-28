@@ -3409,11 +3409,10 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
 refused:
     /* No SM_CONNECT_IND follows a refused connect. Left connecting, the vif would refuse every scan and ignore every
      * later connect until it was closed. A refused roam stays connected, unless that connection ended meanwhile. An
-     * indication may have moved the state on already: then leave it.
+     * indication may have moved the state on already: then leave it and is_roam as they are.
      * The connection that stays, or the roam still under way, keeps its own BSSID and SSID: its disconnect looks them
      * up in the scan cache. */
     spin_lock_bh(&rwnx_vif->conn_state_lock);
-    rwnx_vif->sta.is_roam = old_roam;
     if (old_state == (int)RWNX_DRV_STATUS_ROAMING ||
         (old_state == (int)RWNX_DRV_STATUS_CONNECTED && rwnx_vif->sta.ap)) {
         memcpy(rwnx_vif->sta.bssid, old_bssid, ETH_ALEN);
@@ -3427,6 +3426,7 @@ refused:
         if (old_state == (int)RWNX_DRV_STATUS_CONNECTED && !rwnx_vif->sta.ap)
             old_state = (int)RWNX_DRV_STATUS_DISCONNECTED;
         atomic_set(&rwnx_vif->drv_conn_state, old_state);
+        rwnx_vif->sta.is_roam = old_roam;
     }
     spin_unlock_bh(&rwnx_vif->conn_state_lock);
     return error;
