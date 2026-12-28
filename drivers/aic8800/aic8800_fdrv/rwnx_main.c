@@ -6247,7 +6247,9 @@ static int rwnx_cfg80211_get_station(struct wiphy *wiphy,
 #endif
     struct rwnx_sta *sta = NULL;
 
-    if (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_MONITOR)
+    /* Only an AP, a P2P GO or a mesh point sets up the station list walked below. */
+    if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_MONITOR) ||
+        (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_AP_VLAN))
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_P2P_CLIENT)) {
@@ -6305,7 +6307,9 @@ static int rwnx_cfg80211_dump_station(struct wiphy *wiphy,
     }
 #endif
 
-    if (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR)
+    /* Only an AP, a P2P GO or a mesh point sets up the station list walked below. */
+    if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR) ||
+        (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_AP_VLAN))
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_CLIENT)) {
