@@ -1032,57 +1032,94 @@ int rwnx_chanctx_valid(struct rwnx_hw *rwnx_hw, u8 ch_idx)
     return 1;
 }
 
+static void rwnx_free_csa(struct rwnx_csa *csa)
+{
+    rwnx_del_bcn(&csa->bcn);
+    kfree(csa);
+}
+
+/* From the CSA's own work. */
 static void rwnx_del_csa(struct rwnx_vif *vif)
 {
-    //struct rwnx_hw *rwnx_hw = vif->rwnx_hw;
     struct rwnx_csa *csa = vif->ap.csa;
 
     if (!csa)
         return;
 
-    rwnx_del_bcn(&csa->bcn);
-    kfree(csa);
+    spin_lock_bh(&vif->rwnx_hw->cb_lock);
     vif->ap.csa = NULL;
+    spin_unlock_bh(&vif->rwnx_hw->cb_lock);
+    rwnx_free_csa(csa);
+}
+
+/* The AP stops with a CSA under way. The caller holds the lock its work needs, so a work already running can't be
+ * waited for: it finds itself cancelled once it has the lock, and frees the CSA. */
+static void rwnx_cancel_csa(struct rwnx_vif *vif)
+{
+    struct rwnx_csa *csa = vif->ap.csa;
+    struct rwnx_hw *rwnx_hw = vif->rwnx_hw;
+    bool queued;
+
+    if (!csa)
+        return;
+
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    vif->ap.csa = NULL;
+    csa->cancelled = true;
+    queued = csa->queued;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+    if (!queued || cancel_delayed_work(&csa->work))
+        rwnx_free_csa(csa);
 }
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0)
 static void rwnx_csa_finish(struct work_struct *ws)
 {
 
-    struct rwnx_csa *csa = container_of(ws, struct rwnx_csa, work);
+    struct rwnx_csa *csa = container_of(to_delayed_work(ws), struct rwnx_csa, work);
     struct rwnx_vif *vif = csa->vif;
-    struct rwnx_hw *rwnx_hw = vif->rwnx_hw;
-    int error = csa->status;
+    struct rwnx_hw *rwnx_hw = csa->rwnx_hw;
+    int error;
     u8 *buf, *pos;
 
 	RWNX_DBG(RWNX_FN_ENTRY_STR);
 
-    buf = kmalloc(csa->bcn.len, GFP_KERNEL);
-    if (!buf) {
-        printk ("%s buf fail\n", __func__);
-        return;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+    wiphy_lock(rwnx_hw->wiphy);
+#else
+    rtnl_lock();
+#endif
+    if (csa->cancelled) {
+        rwnx_free_csa(csa);
+        goto unlock;
     }
-    pos = buf;
-
-    memcpy(pos, csa->bcn.head, csa->bcn.head_len);
-    pos += csa->bcn.head_len;
-    *pos++ = WLAN_EID_TIM;
-    *pos++ = 4;
-    *pos++ = 0;
-    *pos++ = csa->bcn.dtim;
-    *pos++ = 0;
-    *pos++ = 0;
-    if (csa->bcn.tail) {
-        memcpy(pos, csa->bcn.tail, csa->bcn.tail_len);
-        pos += csa->bcn.tail_len;
-    }
-    if (csa->bcn.ies) {
-        memcpy(pos, csa->bcn.ies, csa->bcn.ies_len);
-    }
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    error = csa->status;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
 
     if (!error) {
-        error = rwnx_send_bcn(rwnx_hw, buf, vif->vif_index, csa->bcn.len);
-        if (error)
-            return;
+        buf = kmalloc(csa->bcn.len, GFP_KERNEL);
+        if (!buf)
+            goto unfinished;
+        pos = buf;
+
+        memcpy(pos, csa->bcn.head, csa->bcn.head_len);
+        pos += csa->bcn.head_len;
+        *pos++ = WLAN_EID_TIM;
+        *pos++ = 4;
+        *pos++ = 0;
+        *pos++ = csa->bcn.dtim;
+        *pos++ = 0;
+        *pos++ = 0;
+        if (csa->bcn.tail) {
+            memcpy(pos, csa->bcn.tail, csa->bcn.tail_len);
+            pos += csa->bcn.tail_len;
+        }
+        if (csa->bcn.ies) {
+            memcpy(pos, csa->bcn.ies, csa->bcn.ies_len);
+        }
+
+        if (rwnx_send_bcn(rwnx_hw, buf, vif->vif_index, csa->bcn.len))
+            goto unfinished;
         error = rwnx_send_bcn_change(rwnx_hw, vif->vif_index, csa->elem.dma_addr,
                                      csa->bcn.len, csa->bcn.head_len,
                                      csa->bcn.tim_len, NULL);
@@ -1095,9 +1132,7 @@ static void rwnx_csa_finish(struct work_struct *ws)
         cfg80211_disconnected(vif->ndev, 0, NULL, 0, 0, GFP_KERNEL);
         #endif
     } else {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
-        wiphy_lock(rwnx_hw->wiphy);
-#else
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0))
         mutex_lock(&vif->wdev.mtx);
         __acquire(&vif->wdev.mtx);
 #endif
@@ -1119,14 +1154,25 @@ static void rwnx_csa_finish(struct work_struct *ws)
 #else
 		cfg80211_ch_switch_notify(vif->ndev, &csa->chandef);
 #endif
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
-        wiphy_unlock(rwnx_hw->wiphy);
-#else
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0))
         mutex_unlock(&vif->wdev.mtx);
         __release(&vif->wdev.mtx);
 #endif
     }
     rwnx_del_csa(vif);
+    goto unlock;
+
+unfinished:
+    /* The switch stays under way, for the AP's stop to free. */
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    csa->queued = false;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+unlock:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+    wiphy_unlock(rwnx_hw->wiphy);
+#else
+    rtnl_unlock();
+#endif
 }
 #endif
 
@@ -4444,7 +4490,7 @@ static int rwnx_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *dev)
     sta = &rwnx_hw->sta_table[rwnx_vif->ap.bcmc_index];
     rwnx_txq_vif_deinit(rwnx_hw, rwnx_vif);
     rwnx_del_bcn(&rwnx_vif->ap.bcn);
-    rwnx_del_csa(rwnx_vif);
+    rwnx_cancel_csa(rwnx_vif);
     flush_workqueue(rwnx_vif->sta_probe.apmprobesta_wq);
     destroy_workqueue(rwnx_vif->sta_probe.apmprobesta_wq);
 
@@ -5429,6 +5475,9 @@ int rwnx_cfg80211_channel_switch(struct wiphy *wiphy,
 	//elem init
 	elem.dma_addr = 0;
 
+    if (RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_AP && RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_P2P_GO)
+        return -EOPNOTSUPP;
+
     if (vif->ap.csa)
         return -EBUSY;
 
@@ -5482,23 +5531,28 @@ int rwnx_cfg80211_channel_switch(struct wiphy *wiphy,
     buf = rwnx_build_bcn(bcn_after, &params->beacon_after);
     if (!buf) {
         error = -ENOMEM;
-        rwnx_del_csa(vif);
+        rwnx_free_csa(csa);
         goto end;
     }
 
-    vif->ap.csa = csa;
     csa->vif = vif;
+    csa->rwnx_hw = rwnx_hw;
     csa->chandef = params->chandef;
+    INIT_DELAYED_WORK(&csa->work, rwnx_csa_finish);
+
+    /* The switch's end (MM_CSA_FINISH_IND) can come at once. */
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    vif->ap.csa = csa;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
 
     /* Send new Beacon. FW will extract channel and count from the beacon */
     error = rwnx_send_bcn_change(rwnx_hw, vif->vif_index, elem.dma_addr,
                                  bcn->len, bcn->head_len, bcn->tim_len, csa_oft);
 
     if (error) {
-        rwnx_del_csa(vif);
+        rwnx_cancel_csa(vif);
         goto end;
     } else {
-        INIT_WORK(&csa->work, rwnx_csa_finish);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0)
 	cfg80211_ch_switch_started_notify(dev, &csa->chandef, 0, params->count, false);
 #elif LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION4
@@ -9240,6 +9294,12 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 		ret = -ENOMEM;
 		goto err_cache;
 	}
+	rwnx_hw->csa_wq = create_singlethread_workqueue("aic_csa_wq");
+	if (!rwnx_hw->csa_wq) {
+		txrx_err("insufficient memory to create csa workqueue.\n");
+		ret = -ENOMEM;
+		goto err_cache;
+	}
 
     wiphy->mgmt_stypes = rwnx_default_mgmt_stypes;
 
@@ -9608,6 +9668,8 @@ err_cache:
         flush_workqueue(rwnx_hw->apmStaloss_wq);
         destroy_workqueue(rwnx_hw->apmStaloss_wq);
     }
+    if (rwnx_hw->csa_wq)
+        destroy_workqueue(rwnx_hw->csa_wq);
     rwnx_platform_off(rwnx_hw, NULL);
     if (rwnx_hw->sw_txhdr_cache)
         kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
@@ -9696,6 +9758,8 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 		AICWFDBG(LOGINFO, "%s wiphy_unregister \r\n", __func__);
     	wiphy_unregister(rwnx_hw->wiphy);
 	}
+    /* Waits for a cancelled CSA's work that was already running when the AP stopped. */
+    destroy_workqueue(rwnx_hw->csa_wq);
     rwnx_radar_detection_deinit(&rwnx_hw->radar);
     rwnx_platform_off(rwnx_hw, NULL);
     kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
