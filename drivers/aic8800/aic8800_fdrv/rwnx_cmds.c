@@ -797,7 +797,7 @@ void cmd_mgr_task_process(struct work_struct *work)
             kfree(next->a2e_msg);
 
             tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
-            if (!wait_for_completion_killable_timeout(&next->complete, tout)) {
+            if (!cmd_mgr_wait(usbdev, next, tout)) {
                 bool idle;
 
                 printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__, cmd_mgr->queue_sz);
