@@ -1895,7 +1895,7 @@ void reord_timeout_handler (struct timer_list *t)
 	AICWFDBG(LOGTRACE, "%s Enter \r\n", __func__);
 
 
-	if (g_rwnx_plat->usbdev->state == USB_DOWN_ST) {
+	if (preorder_ctrl->rx_priv->usbdev->state == USB_DOWN_ST) {
         usb_err("bus is down\n");
         return;
 	}

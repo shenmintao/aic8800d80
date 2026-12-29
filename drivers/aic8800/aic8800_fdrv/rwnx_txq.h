@@ -283,7 +283,7 @@ static inline bool rwnx_txq_is_scheduled(struct rwnx_txq *txq)
 #elif defined(CONFIG_RWNX_FULLMAC) /* CONFIG_RWNX_FULLMAC */
 #define foreach_sta_txq(sta, txq, tid, rwnx_hw)                          \
     for (tid = 0, txq = rwnx_txq_sta_get(sta, 0, rwnx_hw);               \
-         tid < (is_multicast_sta(sta->sta_idx) ? 1 : NX_NB_TXQ_PER_STA); \
+         tid < (is_multicast_sta(rwnx_hw, sta->sta_idx) ? 1 : NX_NB_TXQ_PER_STA); \
          tid++, txq++)
 
 #endif

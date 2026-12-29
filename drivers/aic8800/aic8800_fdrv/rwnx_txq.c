@@ -20,12 +20,10 @@
 #ifdef CONFIG_RWNX_FULLMAC
 const int nx_tid_prio[NX_NB_TID_PER_STA] = {7, 6, 5, 4, 3, 0, 2, 1};
 
-static inline int rwnx_txq_sta_idx(struct rwnx_sta *sta, u8 tid)
+static inline int rwnx_txq_sta_idx(struct rwnx_hw *rwnx_hw, struct rwnx_sta *sta, u8 tid)
 {
-    if (is_multicast_sta(sta->sta_idx)){
-        if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-            ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-            g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (is_multicast_sta(rwnx_hw, sta->sta_idx)){
+        if (rwnx_old_ic(rwnx_hw)) {
                 return NX_FIRST_VIF_TXQ_IDX_FOR_OLD_IC + sta->vif_idx;
         }else{
                 return NX_FIRST_VIF_TXQ_IDX + sta->vif_idx;
@@ -37,9 +35,7 @@ static inline int rwnx_txq_sta_idx(struct rwnx_sta *sta, u8 tid)
 
 static inline int rwnx_txq_vif_idx(struct rwnx_vif *vif, u8 type)
 {
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(vif->rwnx_hw)) {
             return NX_FIRST_VIF_TXQ_IDX_FOR_OLD_IC + master_vif_idx(vif) + (type * NX_VIRT_DEV_MAX);
     }else{
         return NX_FIRST_VIF_TXQ_IDX + master_vif_idx(vif) + (type * NX_VIRT_DEV_MAX);
@@ -52,7 +48,7 @@ struct rwnx_txq *rwnx_txq_sta_get(struct rwnx_sta *sta, u8 tid,
     if (tid >= NX_NB_TXQ_PER_STA)
         tid = 0;
 
-    return &rwnx_hw->txq[rwnx_txq_sta_idx(sta, tid)];
+    return &rwnx_hw->txq[rwnx_txq_sta_idx(rwnx_hw, sta, tid)];
 }
 
 struct rwnx_txq *rwnx_txq_vif_get(struct rwnx_vif *vif, u8 type)
@@ -86,7 +82,7 @@ static inline struct rwnx_sta *rwnx_txq_2_sta(struct rwnx_txq *txq)
  *
  * Each queue is initialized with the credit of @NX_TXQ_INITIAL_CREDITS.
  */
-static void rwnx_txq_init(struct rwnx_txq *txq, int idx, u8 status,
+static void rwnx_txq_init(struct rwnx_hw *rwnx_hw, struct rwnx_txq *txq, int idx, u8 status,
                           struct rwnx_hwq *hwq, int tid,
 #ifdef CONFIG_RWNX_FULLMAC
                           struct rwnx_sta *sta, struct net_device *ndev
@@ -98,9 +94,7 @@ static void rwnx_txq_init(struct rwnx_txq *txq, int idx, u8 status,
     int nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX;
     int nx_first_vif_txq_idx = NX_FIRST_VIF_TXQ_IDX;
 	
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_first_unk_txq_idx = NX_FIRST_UNK_TXQ_IDX_FOR_OLD_IC;
             nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX_FOR_OLD_IC;
             nx_first_vif_txq_idx = NX_FIRST_VIF_TXQ_IDX_FOR_OLD_IC;
@@ -220,12 +214,12 @@ void rwnx_txq_vif_init(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
 #ifdef CONFIG_RWNX_FULLMAC
     txq = rwnx_txq_vif_get(rwnx_vif, NX_BCMC_TXQ_TYPE);
     idx = rwnx_txq_vif_idx(rwnx_vif, NX_BCMC_TXQ_TYPE);
-    rwnx_txq_init(txq, idx, status, &rwnx_hw->hwq[RWNX_HWQ_BE], 0,
+    rwnx_txq_init(rwnx_hw, txq, idx, status, &rwnx_hw->hwq[RWNX_HWQ_BE], 0,
                   &rwnx_hw->sta_table[rwnx_vif->ap.bcmc_index], rwnx_vif->ndev);
 
     txq = rwnx_txq_vif_get(rwnx_vif, NX_UNK_TXQ_TYPE);
     idx = rwnx_txq_vif_idx(rwnx_vif, NX_UNK_TXQ_TYPE);
-    rwnx_txq_init(txq, idx, status, &rwnx_hw->hwq[RWNX_HWQ_VO], TID_MGT,
+    rwnx_txq_init(rwnx_hw, txq, idx, status, &rwnx_hw->hwq[RWNX_HWQ_VO], TID_MGT,
                   NULL, rwnx_vif->ndev);
 
 #endif /* CONFIG_RWNX_FULLMAC */
@@ -273,10 +267,10 @@ void rwnx_txq_sta_init(struct rwnx_hw *rwnx_hw, struct rwnx_sta *rwnx_sta,
 
 #ifdef CONFIG_RWNX_FULLMAC
     struct rwnx_vif *rwnx_vif = rwnx_hw->vif_table[rwnx_sta->vif_idx];
-    idx = rwnx_txq_sta_idx(rwnx_sta, 0);
+    idx = rwnx_txq_sta_idx(rwnx_hw, rwnx_sta, 0);
 
     foreach_sta_txq(rwnx_sta, txq, tid, rwnx_hw) {
-        rwnx_txq_init(txq, idx, status, &rwnx_hw->hwq[rwnx_tid2hwq[tid]], tid,
+        rwnx_txq_init(rwnx_hw, txq, idx, status, &rwnx_hw->hwq[rwnx_tid2hwq[tid]], tid,
                       rwnx_sta, rwnx_vif->ndev);
         txq->ps_id = rwnx_sta->uapsd_tids & (1 << tid) ? UAPSD_ID : LEGACY_PS_ID;
         idx++;
@@ -315,7 +309,7 @@ void rwnx_txq_unk_vif_init(struct rwnx_vif *rwnx_vif)
 
     txq = rwnx_txq_vif_get(rwnx_vif, NX_UNK_TXQ_TYPE);
     idx = rwnx_txq_vif_idx(rwnx_vif, NX_UNK_TXQ_TYPE);
-    rwnx_txq_init(txq, idx, 0, &rwnx_hw->hwq[RWNX_HWQ_VO], TID_MGT, NULL, rwnx_vif->ndev);
+    rwnx_txq_init(rwnx_hw, txq, idx, 0, &rwnx_hw->hwq[RWNX_HWQ_VO], TID_MGT, NULL, rwnx_vif->ndev);
 }
 
 /**
@@ -344,15 +338,13 @@ void rwnx_txq_offchan_init(struct rwnx_vif *rwnx_vif)
     struct rwnx_txq *txq;
     int nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX_FOR_OLD_IC;
     }
 
 
     txq = &rwnx_hw->txq[nx_off_chan_txq_idx];
-    rwnx_txq_init(txq, nx_off_chan_txq_idx, RWNX_TXQ_STOP_CHAN,
+    rwnx_txq_init(rwnx_hw, txq, nx_off_chan_txq_idx, RWNX_TXQ_STOP_CHAN,
                   &rwnx_hw->hwq[RWNX_HWQ_VO], TID_MGT, NULL, rwnx_vif->ndev);
 }
 
@@ -369,9 +361,7 @@ void rwnx_txq_offchan_deinit(struct rwnx_vif *rwnx_vif)
     struct rwnx_txq *txq;
     int nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_vif->rwnx_hw)) {
             nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX_FOR_OLD_IC;
     }
 
@@ -753,9 +743,7 @@ void rwnx_txq_offchan_start(struct rwnx_hw *rwnx_hw)
     struct rwnx_txq *txq;
     int nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX_FOR_OLD_IC;
     }
 

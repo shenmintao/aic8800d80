@@ -286,10 +286,10 @@ static int aic_priv_cmd_set_tx (struct rwnx_hw *rwnx_hw, int argc, char *argv[],
 	txpwr_loss = &txpwr_loss_tmp;
 #endif
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (argc < 6)
@@ -444,10 +444,10 @@ static int aic_priv_cmd_set_set_power (struct rwnx_hw *rwnx_hw, int argc, char *
 	u8_l dig_pwr;
 	u8_l pwr;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (dev->chipid == PRODUCT_ID_AIC8801) {
@@ -541,10 +541,10 @@ static int aic_priv_cmd_get_freq_cal (struct rwnx_hw *rwnx_hw, int argc, char *a
 {
 	u32_l val;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	rwnx_send_rftest_req(rwnx_hw, GET_FREQ_CAL, 0, NULL, &cfm);
@@ -581,10 +581,10 @@ static int aic_priv_cmd_get_mac_addr (struct rwnx_hw *rwnx_hw, int argc, char *a
 {
 	u32_l addr0, addr1;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	rwnx_send_rftest_req(rwnx_hw, GET_MAC_ADDR, 0, NULL, &cfm);
@@ -623,10 +623,10 @@ static int aic_priv_cmd_get_bt_mac_addr (struct rwnx_hw *rwnx_hw, int argc, char
 {
 	u32_l addr0, addr1;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	rwnx_send_rftest_req(rwnx_hw, GET_BT_MAC_ADDR, 0, NULL, &cfm);
@@ -647,10 +647,10 @@ static int aic_priv_cmd_set_vendor_info (struct rwnx_hw *rwnx_hw, int argc, char
 {
 	u8_l vendor_info;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	vendor_info = command_strtoul(argv[1], NULL, 16);
@@ -669,10 +669,10 @@ static int aic_priv_cmd_set_vendor_info (struct rwnx_hw *rwnx_hw, int argc, char
 static int aic_priv_cmd_get_vendor_info (struct rwnx_hw *rwnx_hw, int argc, char *argv[], char *command)
 {
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	rwnx_send_rftest_req(rwnx_hw, GET_VENDOR_INFO, 0, NULL, &cfm);
@@ -704,10 +704,10 @@ static int aic_priv_cmd_rdwr_pwridx (struct rwnx_hw *rwnx_hw, int argc, char *ar
 {
 	u8_l func = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (dev->chipid != PRODUCT_ID_AIC8801){
@@ -740,10 +740,10 @@ static int aic_priv_cmd_rdwr_pwrlvl (struct rwnx_hw *rwnx_hw, int argc, char *ar
 {
 	u8_l func = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (dev->chipid == PRODUCT_ID_AIC8801){
@@ -813,10 +813,10 @@ static int aic_priv_cmd_rdwr_pwrofst (struct rwnx_hw *rwnx_hw, int argc, char *a
 	u8_l func = 0;
 	int res_len = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (argc > 1) {
@@ -923,10 +923,10 @@ static int aic_priv_cmd_rdwr_efuse_pwrofst (struct rwnx_hw *rwnx_hw, int argc, c
 	u8_l func = 0;
 	int res_len = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (argc > 1) {
@@ -1282,7 +1282,7 @@ static int aic_priv_cmd_set_pll_test (struct rwnx_hw *rwnx_hw, int argc, char *a
 static int aic_priv_cmd_get_txpwr(struct rwnx_hw *rwnx_hw, int argc, char *argv[], char *command)
 {
 	s8_l power=0;
-	power = get_txpwr_max(power);
+	power = get_txpwr_max(rwnx_hw, power);
 	memcpy(command, &power, 1);
 	return 1;
 }
@@ -1291,10 +1291,10 @@ static int aic_priv_cmd_set_txpwr_loss(struct rwnx_hw *rwnx_hw, int argc, char *
 {
 	s8_l func;
 #ifdef AICWF_SDIO_SUPPORT
-        struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+        struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-        struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+        struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (argc > 1) {
@@ -1436,10 +1436,10 @@ static int aic_priv_cmd_rdwr_pwradd2x (struct rwnx_hw *rwnx_hw, int argc, char *
 	u8_l func = 0;
 	int8_t pwradd2x_in = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (dev->chipid != PRODUCT_ID_AIC8800D81) {
@@ -1477,10 +1477,10 @@ static int aic_priv_cmd_rdwr_efuse_pwradd2x (struct rwnx_hw *rwnx_hw, int argc, 
 	u8_l func = 0;
 	int8_t pwradd2x_in = 0;
 #ifdef AICWF_SDIO_SUPPORT
-	struct aic_sdio_dev *dev = g_rwnx_plat->sdiodev;
+	struct aic_sdio_dev *dev = rwnx_hw->sdiodev;
 #endif
 #ifdef AICWF_USB_SUPPORT
-	struct aic_usb_dev *dev = g_rwnx_plat->usbdev;
+	struct aic_usb_dev *dev = rwnx_hw->usbdev;
 #endif
 
 	if (dev->chipid != PRODUCT_ID_AIC8800D81) {
@@ -2096,24 +2096,24 @@ int android_priv_cmd(struct net_device *net, struct ifreq *ifr, int cmd)
 		ret = 0;
 		goto exit;
 	}else if(!strncasecmp(command, CMD_SET_TESTMODE, strlen(CMD_SET_TESTMODE))){
-		if(g_rwnx_plat && g_rwnx_plat->usbdev->rwnx_hw){
-			if (g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC) ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DLN) ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D81) ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D81X2) ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D89X2) ||
-				(g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800D80N)){
+		if(vif->rwnx_hw){
+			if (vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DW ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DC) ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DLN) ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D81) ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D81X2) ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D89X2) ||
+				(vif->rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800D80N)){
 				set_testmode(!testmode);
-				rwnx_send_reboot(g_rwnx_plat->usbdev->rwnx_hw);
+				rwnx_send_reboot(vif->rwnx_hw);
 			}
 		}
 		ret = 0;
 		goto exit;
 	}else if(!strncasecmp(command, CMD_SET_BLE_WAKE, strlen(CMD_SET_BLE_WAKE))){
-		if(g_rwnx_plat && g_rwnx_plat->usbdev->rwnx_hw){
+		if(vif->rwnx_hw){
 			set_testmode(5);
-			rwnx_send_reboot(g_rwnx_plat->usbdev->rwnx_hw);
+			rwnx_send_reboot(vif->rwnx_hw);
 		}
 		ret = 0;
 		goto exit;

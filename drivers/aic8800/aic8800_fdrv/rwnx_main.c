@@ -1967,9 +1967,7 @@ static struct rwnx_vif *rwnx_interface_add(struct rwnx_hw *rwnx_hw,
     int i;
     int nx_nb_ndev_txq = NX_NB_NDEV_TXQ;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-		((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
 		    nx_nb_ndev_txq = NX_NB_NDEV_TXQ_FOR_OLD_IC;
     }
 
@@ -2322,10 +2320,13 @@ void rssi_update_txpwrloss(struct rwnx_sta *sta, s8_l rssi, struct rwnx_vif *vif
 void aicwf_txpwer_per_sta_worker(struct work_struct *work)
 {
 	struct rwnx_sta *sta;
+	struct rwnx_hw *rwnx_hw;
 	sta = container_of(work, struct rwnx_sta, per_pwr_work);
+	/* The station is sta_table[sta_idx] of its own adapter. */
+	rwnx_hw = container_of(sta - sta->sta_idx, struct rwnx_hw, sta_table[0]);
 
 	AICWFDBG(LOGINFO, "per_sta_worker: idx: %d\n", sta->sta_idx);
-	rwnx_send_txpwr_per_sta_req(g_rwnx_plat->usbdev->rwnx_hw, sta);
+	rwnx_send_txpwr_per_sta_req(rwnx_hw, sta);
 }
 #endif
 
@@ -2992,7 +2993,7 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 		return -EBUSY;
 	}
 
-	if(g_rwnx_plat->wait_disconnect_cb == true){
+	if(rwnx_hw->plat->wait_disconnect_cb == true){
 		AICWFDBG(LOGERROR, "%s wait usb disconnect return busy\r\n", __func__);
 		return -EBUSY;
 	}
@@ -4818,7 +4819,7 @@ unsigned int link_id,
     s8 pwr = 0;
     int res = 0;
 
-	*mbm = get_txpwr_max(pwr);
+	*mbm = get_txpwr_max(wiphy_priv(wiphy), pwr);
 
     return res;
 }
@@ -8881,6 +8882,7 @@ static void system_config_8800(struct rwnx_hw *rwnx_hw){
         return;
     }
     chip_id = (u8)(rd_mem_addr_cfm.memdata >> 16);
+    rwnx_hw->chip_rev = chip_id;
     //printk("%x=%x\n", rd_mem_addr_cfm.memaddr, rd_mem_addr_cfm.memdata);
     ret = rwnx_send_dbg_mem_read_req(rwnx_hw, 0x00000004, &rd_mem_addr_cfm);
     if (ret) {
@@ -9217,6 +9219,7 @@ void aic_ipc_setting(struct rwnx_vif *rwnx_vif){
 extern int get_adap_test(void);
 
 extern void *aicwf_prealloc_txq_alloc(size_t size);
+extern void aicwf_prealloc_txq_put(void *txq);
 extern char default_ccode[];
 int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
 {
@@ -9242,11 +9245,6 @@ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
 
-if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-    ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-    g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
-        nx_remote_sta_max = NX_REMOTE_STA_MAX_FOR_OLD_IC;
-}
 
 
 //#ifndef CONFIG_RFTEST
@@ -9337,6 +9335,8 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 	rwnx_hw->last_time = ktime_get();
 	memset(rwnx_hw->last_alpha2, 0, sizeof(rwnx_hw->last_alpha2));
 
+    if (rwnx_old_ic(rwnx_hw))
+        nx_remote_sta_max = NX_REMOTE_STA_MAX_FOR_OLD_IC;
     for (i = 0; i < NX_VIRT_DEV_MAX + nx_remote_sta_max; i++){
         rwnx_hw->avail_idx_map |= BIT(i);
     }
@@ -9345,6 +9345,10 @@ if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
 
 #ifdef CONFIG_PREALLOC_TXQ
     rwnx_hw->txq = (struct rwnx_txq*)aicwf_prealloc_txq_alloc(sizeof(struct rwnx_txq)*NX_NB_TXQ);
+    if (!rwnx_hw->txq) {
+        ret = -ENOMEM;
+        goto err_cache;
+    }
 #endif
 
     for (i = 0; i < NX_NB_TXQ; i++) {
@@ -9759,6 +9763,9 @@ err_cache:
 #ifdef AICWF_USB_SUPPORT
     WRITE_ONCE(rwnx_hw->usbdev->rwnx_hw, NULL);
 #endif
+#ifdef CONFIG_PREALLOC_TXQ
+    aicwf_prealloc_txq_put(rwnx_hw->txq);
+#endif
     wiphy_free(wiphy);
 err_out:
     return ret;
@@ -9851,6 +9858,10 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 #endif
     aicwf_wakeup_lock_deinit(rwnx_hw);
 
+#ifdef CONFIG_PREALLOC_TXQ
+    aicwf_prealloc_txq_put(rwnx_hw->txq);
+    rwnx_hw->txq = NULL;
+#endif
 	if(rwnx_hw->wiphy){
     	wiphy_free(rwnx_hw->wiphy);
 	}
@@ -9875,9 +9886,9 @@ struct completion hostif_register_done;
 
 #define REGISTRATION_TIMEOUT                     9000
 
-void aicwf_hostif_ready(void)
+void aicwf_hostif_ready(struct rwnx_plat *rwnx_plat)
 {
-	g_rwnx_plat->enabled = true;
+	rwnx_plat->enabled = true;
 	complete(&hostif_register_done);
 }
 

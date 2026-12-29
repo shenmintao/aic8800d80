@@ -234,10 +234,11 @@ void aicwf_bus_deinit(struct device *dev)
     usb = bus_if->bus_priv.usb;
     aicwf_usb_stop_rx(usb);
 
-    if(g_rwnx_plat && g_rwnx_plat->enabled){
+    /* This adapter's own state: another may have been probed, or taken down, since. */
+    if(usb->plat && usb->plat->enabled){
         rwnx_platform_deinit(usb->rwnx_hw);
     }else{
-    	AICWFDBG(LOGINFO, "%s g_rwnx_plat->enabled is false\r\n", __func__);
+    	AICWFDBG(LOGINFO, "%s plat->enabled is false\r\n", __func__);
 	}
 
     /* Release rx_priv after the platform teardown has walked the reorder list. */
