@@ -18,17 +18,18 @@ void rwnx_data_dump(char* tag, void* data, unsigned long len);
 
 #define AICWFDBG(level, args, arg...)	\
 do {	\
-	if (aicwf_dbg_level & level) {	\
-		printk(AICWF_LOG#level")\t" args, ##arg); \
+	if (aicwf_dbg_level & (level)) {	\
+		if ((level) & LOGERROR) \
+			printk(KERN_ERR AICWF_LOG#level")\t" args, ##arg); \
+		else if ((level) & LOGINFO) \
+			printk(KERN_INFO AICWF_LOG#level")\t" args, ##arg); \
+		else \
+			printk(KERN_DEBUG AICWF_LOG#level")\t" args, ##arg); \
 	}	\
 } while (0)
 
-#define RWNX_DBG(fmt, ...)	\
-do {	\
-	if (aicwf_dbg_level & LOGTRACE) {	\
-		printk(AICWF_LOG"LOGTRACE)\t"fmt , ##__VA_ARGS__); 	\
-	}	\
-} while (0)
+#define RWNX_DBG(fmt, ...) \
+	AICWFDBG(LOGTRACE, fmt, ##__VA_ARGS__)
 
 
 
