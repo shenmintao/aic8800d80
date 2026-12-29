@@ -147,7 +147,7 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
 
     list_add_tail(&cmd->list, &cmd_mgr->cmds);
     if(cmd_mgr->queue_sz == 0){
-        rwnx_wakeup_lock(g_rwnx_plat->usbdev->rwnx_hw->ws_tx);
+        rwnx_wakeup_lock(container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr)->rwnx_hw->ws_tx);
     }
     cmd_mgr->queue_sz++;
     spin_unlock_bh(&cmd_mgr->lock);
@@ -253,7 +253,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 
     list_add_tail(&cmd->list, &cmd_mgr->cmds);
     if(cmd_mgr->queue_sz == 0){
-        rwnx_wakeup_lock(g_rwnx_plat->usbdev->rwnx_hw->ws_tx);
+        rwnx_wakeup_lock(container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr)->rwnx_hw->ws_tx);
     }
     cmd_mgr->queue_sz++;
 
@@ -564,6 +564,17 @@ void rwnx_cmd_mgr_init(struct rwnx_cmd_mgr *cmd_mgr)
         txrx_err("insufficient memory to create cmd workqueue.\n");
         return;
     }
+}
+
+/* Before the platform goes (rwnx_cfg80211_deinit(), and its init's failure path): no command taken any more, those
+ * queued woken, and the command worker finished, while rwnx_hw and its wakeup sources, which the worker uses, are
+ * still there. */
+void rwnx_cmd_mgr_quiesce(struct rwnx_cmd_mgr *cmd_mgr)
+{
+    if (!cmd_mgr || !cmd_mgr->cmd_wq)
+        return;
+    cmd_mgr->drain(cmd_mgr);
+    flush_workqueue(cmd_mgr->cmd_wq);
 }
 
 void rwnx_cmd_mgr_deinit(struct rwnx_cmd_mgr *cmd_mgr)

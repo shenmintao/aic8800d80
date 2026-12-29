@@ -111,6 +111,7 @@ int system_config_8800d80(struct rwnx_hw *rwnx_hw)
 		chip_mcu_id = 1;
 	}
 	chip_id = (u8)(rd_mem_addr_cfm.memdata >> 16);
+	rwnx_hw->chip_rev = chip_id;
 	AICWFDBG(LOGINFO, "chip_id=%x, chip_mcu_id = %d\n", chip_id, chip_mcu_id);
 	if (testmode == 1 && (IS_CHIP_ID_H()))
 	{

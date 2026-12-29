@@ -29,6 +29,7 @@
 #include "aicwf_wext_linux.h"
 #endif
 #include "rwnx_msg_rx.h"
+#include "rwnx_main.h"
 
 void rwnx_cfg80211_unlink_bss(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif);
 
@@ -654,44 +655,23 @@ static inline int rwnx_rx_scanu_start_cfm(struct rwnx_hw *rwnx_hw,
                                           struct ipc_e2a_msg *msg)
 {
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-			struct cfg80211_scan_info info = {
-				.aborted = false,
-			};
-#endif
+    bool ended;
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
-    if (rwnx_hw->scan_request 
-#ifdef CONFIG_SCHED_SCAN
-        && !rwnx_hw->is_sched_scan
-#endif//CONFIG_SCHED_SCAN
-#ifdef CONFIG_USE_WIRELESS_EXT
-		&& !rwnx_hw->wext_scan) {
-#else
-		){
-#endif
-
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
-        cfg80211_scan_done(rwnx_hw->scan_request, &info);
-#else
-        cfg80211_scan_done(rwnx_hw->scan_request, false);
-#endif
-    } 
-
+    ended = rwnx_scan_end(rwnx_hw, NULL, false);
 
 #ifdef CONFIG_USE_WIRELESS_EXT
-	else if(rwnx_hw->wext_scan){
+	if(rwnx_hw->wext_scan){
     	rwnx_hw->wext_scan = 0;
 		AICWFDBG(LOGDEBUG, "%s rwnx_hw->wext_scan done!!\r\n", __func__);
 		if(rwnx_hw->scan_request){
 			vfree(rwnx_hw->scan_request);
 		}
 		complete(&rwnx_hw->wext_scan_com);
-	}
+	} else
 #endif
-	else {
+	if (!ended && !rwnx_hw->scan_request) {
         AICWFDBG(LOGERROR, "%s rwnx_hw->scan_request is NULL!!\r\n", __func__);
     }
     
@@ -973,7 +953,6 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
         sta->center_freq = ind->center_freq;
         sta->center_freq1 = ind->center_freq1;
         sta->center_freq2 = ind->center_freq2;
-        rwnx_vif->sta.ap = sta;
 
         chan = ieee80211_get_channel(rwnx_hw->wiphy, ind->center_freq);
         cfg80211_chandef_create(&chandef, chan, NL80211_CHAN_NO_HT);
@@ -985,6 +964,8 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
         chandef.center_freq2 = ind->center_freq2;
         rwnx_chanctx_link(rwnx_vif, ind->ch_idx, &chandef);
         memcpy(sta->mac_addr, ind->bssid.array, ETH_ALEN);
+        /* Only now: a station dump reads the entry as soon as it is here. */
+        smp_store_release(&rwnx_vif->sta.ap, sta);
         if (ind->ch_idx == rwnx_hw->cur_chanctx) {
             txq_status = 0;
         } else {
@@ -1188,6 +1169,18 @@ void rwnx_cfg80211_unlink_bss(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif
 	}
 }
 
+/* A connect that ended with no access point's answer to report: cancelled, or its indication lost. */
+static void rwnx_connect_timeout(struct net_device *dev)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+    cfg80211_connect_timeout(dev, NULL, NULL, 0, GFP_ATOMIC, NL80211_TIMEOUT_UNSPECIFIED);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 7, 0)
+    cfg80211_connect_timeout(dev, NULL, NULL, 0, GFP_ATOMIC);
+#else
+    cfg80211_connect_result(dev, NULL, NULL, 0, NULL, 0, WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
+#endif
+}
+
 extern u8 dhcped;
 static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
                                             struct rwnx_cmd *cmd,
@@ -1204,6 +1197,10 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 
     //RWNX_DBG(RWNX_FN_ENTRY_STR);
     AICWFDBG(LOGINFO, "%s reason code:%d \r\n", __func__, ind->reason_code);
+    if(!rwnx_vif){
+		AICWFDBG(LOGERROR, "%s rwnx_vif is null \r\n", __func__);
+        return 0;
+    }
 	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_DISCONNECTED){
 		AICWFDBG(LOGINFO, "%s, is already disconnected, drop disconnect ind", __func__);
 		return 0;
@@ -1211,12 +1208,23 @@ static inline int rwnx_rx_sm_disconnect_ind(struct rwnx_hw *rwnx_hw,
 
     dhcped = 0;
 
-    if(!rwnx_vif){
-		AICWFDBG(LOGERROR, "%s rwnx_vif is null \r\n", __func__);
-		//atomic_set(&rwnx_vif->drv_conn_state, RWNX_DRV_STATUS_DISCONNECTED);
+    dev = rwnx_vif->ndev;
+    if (!rwnx_vif->sta.ap) {
+        /* The firmware left an access point whose SM_CONNECT_IND never came: no station to take down. cfg80211 still
+         * waits for the connect's result, or, in a roam, has the connection before it. */
+        if (rwnx_vif->sta.is_roam && (ind->ft_over_ds || ind->reassoc))
+            return 0;
+        AICWFDBG(LOGERROR, "%s no connection was indicated\r\n", __func__);
+        rwnx_external_auth_disable(rwnx_vif);
+        if (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_CLIENT)
+            rwnx_hw->is_p2p_connected = 0;
+        if (rwnx_vif->up && rwnx_vif->sta.is_roam)
+            cfg80211_disconnected(dev, ind->reason_code, NULL, 0, (ind->reason_code < 1), GFP_ATOMIC);
+        else if (rwnx_vif->up)
+            rwnx_connect_timeout(dev);
+        rwnx_set_conn_state(rwnx_vif, &rwnx_vif->drv_conn_state, (int)RWNX_DRV_STATUS_DISCONNECTED);
         return 0;
     }
-    dev = rwnx_vif->ndev;
 	if (rwnx_vif->sta.is_roam == false) {
 		rwnx_cfg80211_unlink_bss(rwnx_hw, rwnx_vif);
 	} else {

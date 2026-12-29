@@ -124,6 +124,7 @@ struct rwnx_plat {
 #endif
     bool enabled;
     bool wait_disconnect_cb;
+    struct list_head list; /* in rwnx_plats: every adapter the driver has */
 
     int (*enable)(struct rwnx_hw *rwnx_hw);
     int (*disable)(struct rwnx_hw *rwnx_hw);
@@ -146,6 +147,9 @@ struct rwnx_plat {
     writel(val, plat->get_address(plat, base, offset))
 
 extern struct rwnx_plat *g_rwnx_plat;
+void rwnx_plat_add(struct rwnx_plat *rwnx_plat);
+void rwnx_plat_del(struct rwnx_plat *rwnx_plat);
+struct rwnx_plat *rwnx_plat_first_enabled(void);
 
 int rwnx_platform_init(struct rwnx_plat *rwnx_plat, void **platform_data);
 void rwnx_platform_deinit(struct rwnx_hw *rwnx_hw);
@@ -165,7 +169,7 @@ void get_userconfig_txpwr_ofst2x_in_fdrv(txpwr_ofst2x_conf_t *txpwr_ofst2x);
 void get_userconfig_txpwr_ofst2x_v2_in_fdrv(txpwr_ofst2x_conf_v2_t *txpwr_ofst2x_v2);
 void get_userconfig_txpwr_ofst2x_v3_in_fdrv(txpwr_ofst2x_conf_v3_t *txpwr_ofst2x_v3);
 void get_userconfig_txpwr_loss(txpwr_loss_conf_t *txpwr_loss);
-s8_l get_txpwr_max(s8_l power);
+s8_l get_txpwr_max(struct rwnx_hw *rwnx_hw, s8_l power);
 void set_txpwr_loss_ofst(s8_l value);
 void rwnx_plat_userconfig_parsing(char *buffer, int size);
 

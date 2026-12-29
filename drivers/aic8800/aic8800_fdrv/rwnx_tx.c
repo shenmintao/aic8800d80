@@ -91,7 +91,7 @@ void rwnx_ps_bh_enable(struct rwnx_hw *rwnx_hw, struct rwnx_sta *sta,
         sta->ps.sp_cnt[UAPSD_ID] = 0;
         rwnx_txq_sta_stop(sta, RWNX_TXQ_STOP_STA_PS, rwnx_hw);
 
-        if (is_multicast_sta(sta->sta_idx)) {
+        if (is_multicast_sta(rwnx_hw, sta->sta_idx)) {
             txq = rwnx_txq_sta_get(sta, 0, rwnx_hw);
             sta->ps.pkt_ready[LEGACY_PS_ID] = skb_queue_len(&txq->sk_list);
             sta->ps.pkt_ready[UAPSD_ID] = 0;
@@ -119,7 +119,7 @@ void rwnx_ps_bh_enable(struct rwnx_hw *rwnx_hw, struct rwnx_sta *sta,
         spin_lock_bh(&rwnx_hw->tx_lock);
         sta->ps.active = false;
 
-        if (is_multicast_sta(sta->sta_idx)) {
+        if (is_multicast_sta(rwnx_hw, sta->sta_idx)) {
             txq = rwnx_txq_sta_get(sta, 0, rwnx_hw);
             txq->hwq = &rwnx_hw->hwq[RWNX_HWQ_BE];
             txq->push_limit = 0;
@@ -210,7 +210,7 @@ void rwnx_ps_bh_traffic_req(struct rwnx_hw *rwnx_hw, struct rwnx_sta *sta,
     schedule = 1;
 
     /* "dispatch" the request between txq */
-    if (is_multicast_sta(sta->sta_idx)) {
+    if (is_multicast_sta(rwnx_hw, sta->sta_idx)) {
         txq = rwnx_txq_sta_get(sta, 0, rwnx_hw);
         //if (txq->credits <= 0)
         //    goto done;
@@ -297,9 +297,7 @@ u16 rwnx_select_txq(struct rwnx_vif *rwnx_vif, struct sk_buff *skb)
     bool tdls_mgmgt_frame = false;
     int nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) || 
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX_FOR_OLD_IC;
     }
 
@@ -508,9 +506,7 @@ static struct rwnx_sta *rwnx_get_tx_priv(struct rwnx_vif *rwnx_vif,
     int nx_remote_sta_max = NX_REMOTE_STA_MAX;
     int nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX;
 
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_remote_sta_max = NX_REMOTE_STA_MAX_FOR_OLD_IC;
             nx_bcmc_txq_ndev_idx = NX_BCMC_TXQ_NDEV_IDX_FOR_OLD_IC;
     }
@@ -1679,9 +1675,7 @@ int rwnx_start_mgmt_xmit(struct rwnx_vif *vif, struct rwnx_sta *sta,
 
     //----------------------------------------------------------------------
 
-	if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-		((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-		g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+	if (rwnx_old_ic(rwnx_hw)) {
 		nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX_FOR_OLD_IC;
 	}
 
@@ -2058,9 +2052,7 @@ netdev_tx_t rwnx_start_monitor_if_xmit(struct sk_buff *skb, struct net_device *d
 
     AICWFDBG(LOGINFO, "rwnx_start_monitor_if_xmit, skb_len=%d, rtap_len=%d\n", skb->len, rtap_len);
 //rwnx_data_dump((char*)__func__, skb->data, skb->len);
-    if((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8801) ||
-        ((g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DC ||
-        g_rwnx_plat->usbdev->chipid == PRODUCT_ID_AIC8800DW) && chip_id < 3)){
+    if (rwnx_old_ic(rwnx_hw)) {
             nx_off_chan_txq_idx = NX_OFF_CHAN_TXQ_IDX_FOR_OLD_IC;
     }
     frame_len -= rtap_len;
