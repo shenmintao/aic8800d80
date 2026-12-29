@@ -566,6 +566,17 @@ void rwnx_cmd_mgr_init(struct rwnx_cmd_mgr *cmd_mgr)
     }
 }
 
+/* Before the platform goes (rwnx_cfg80211_deinit(), and its init's failure path): no command taken any more, those
+ * queued woken, and the command worker finished, while rwnx_hw and its wakeup sources, which the worker uses, are
+ * still there. */
+void rwnx_cmd_mgr_quiesce(struct rwnx_cmd_mgr *cmd_mgr)
+{
+    if (!cmd_mgr || !cmd_mgr->cmd_wq)
+        return;
+    cmd_mgr->drain(cmd_mgr);
+    flush_workqueue(cmd_mgr->cmd_wq);
+}
+
 void rwnx_cmd_mgr_deinit(struct rwnx_cmd_mgr *cmd_mgr)
 {
     if(cmd_mgr->print && cmd_mgr->drain){
