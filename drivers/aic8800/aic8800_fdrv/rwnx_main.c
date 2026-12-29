@@ -2989,17 +2989,17 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
 	if(testmode){
-		AICWFDBG(LOGERROR, "%s in testmode return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s in testmode return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
 	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_CONNECTING){
-		AICWFDBG(LOGERROR, "%s in connecting return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s in connecting return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
 	if(rwnx_hw->plat->wait_disconnect_cb == true){
-		AICWFDBG(LOGERROR, "%s wait usb disconnect return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s wait usb disconnect return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
@@ -3012,7 +3012,7 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 #endif
 
 	if (rwnx_hw->scanning) {
-		AICWFDBG(LOGERROR, "%s is scanning, abort\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s is scanning, abort\n", __func__);
     #if 0//AIDEN test
 		error =  rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
 		if (error)
