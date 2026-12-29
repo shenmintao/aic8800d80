@@ -973,7 +973,6 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
         sta->center_freq = ind->center_freq;
         sta->center_freq1 = ind->center_freq1;
         sta->center_freq2 = ind->center_freq2;
-        rwnx_vif->sta.ap = sta;
 
         chan = ieee80211_get_channel(rwnx_hw->wiphy, ind->center_freq);
         cfg80211_chandef_create(&chandef, chan, NL80211_CHAN_NO_HT);
@@ -985,6 +984,8 @@ static inline int rwnx_rx_sm_connect_ind(struct rwnx_hw *rwnx_hw,
         chandef.center_freq2 = ind->center_freq2;
         rwnx_chanctx_link(rwnx_vif, ind->ch_idx, &chandef);
         memcpy(sta->mac_addr, ind->bssid.array, ETH_ALEN);
+        /* Only now: a station dump reads the entry as soon as it is here. */
+        smp_store_release(&rwnx_vif->sta.ap, sta);
         if (ind->ch_idx == rwnx_hw->cur_chanctx) {
             txq_status = 0;
         } else {

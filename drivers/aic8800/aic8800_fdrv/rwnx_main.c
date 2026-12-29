@@ -6237,12 +6237,15 @@ static int rwnx_cfg80211_get_station(struct wiphy *wiphy,
 #endif
     struct rwnx_sta *sta = NULL;
 
-    if (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_MONITOR)
+    /* Only an AP, a P2P GO or a mesh point sets up the station list walked below. */
+    if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_MONITOR) ||
+        (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_AP_VLAN))
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_P2P_CLIENT)) {
-        if (vif->sta.ap && ether_addr_equal(vif->sta.ap->mac_addr, mac))
-            sta = vif->sta.ap;
+        sta = smp_load_acquire(&vif->sta.ap);
+        if (sta && !ether_addr_equal(sta->mac_addr, mac))
+            sta = NULL;
     }
     else
     {
@@ -6294,12 +6297,14 @@ static int rwnx_cfg80211_dump_station(struct wiphy *wiphy,
     }
 #endif
 
-    if (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR)
+    /* Only an AP, a P2P GO or a mesh point sets up the station list walked below. */
+    if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_MONITOR) ||
+        (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_AP_VLAN))
         return -EINVAL;
     else if ((RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_STATION) ||
              (RWNX_VIF_TYPE(rwnx_vif) == NL80211_IFTYPE_P2P_CLIENT)) {
-        if (idx == 0 && rwnx_vif->up && rwnx_vif->sta.ap)
-            sta = rwnx_vif->sta.ap;
+        if (idx == 0 && rwnx_vif->up)
+            sta = smp_load_acquire(&rwnx_vif->sta.ap);
     } else {
         spin_lock_bh(&rwnx_vif->rwnx_hw->cb_lock);
         list_for_each_entry(sta_iter, &rwnx_vif->ap.sta_list, list) {
@@ -6810,6 +6815,7 @@ static struct cfg80211_ops rwnx_cfg80211_ops = {
     .get_tx_power = rwnx_cfg80211_get_tx_power,
     .set_power_mgmt = rwnx_cfg80211_set_power_mgmt,
     .get_station = rwnx_cfg80211_get_station,
+    .dump_station = rwnx_cfg80211_dump_station,
     .remain_on_channel = rwnx_cfg80211_remain_on_channel,
     .cancel_remain_on_channel = rwnx_cfg80211_cancel_remain_on_channel,
     .dump_survey = rwnx_cfg80211_dump_survey,
@@ -6928,8 +6934,6 @@ static void rwnx_enable_mesh(struct rwnx_hw *rwnx_hw)
     if (!rwnx_mod_params.mesh)
         return;
 
-    rwnx_cfg80211_ops.get_station = rwnx_cfg80211_get_station;
-    rwnx_cfg80211_ops.dump_station = rwnx_cfg80211_dump_station;
     rwnx_cfg80211_ops.add_mpath = rwnx_cfg80211_add_mpath;
     rwnx_cfg80211_ops.del_mpath = rwnx_cfg80211_del_mpath;
     rwnx_cfg80211_ops.change_mpath = rwnx_cfg80211_change_mpath;
