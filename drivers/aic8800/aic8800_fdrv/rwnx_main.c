@@ -1615,7 +1615,7 @@ void rwnx_scan_watch_stop(struct rwnx_hw *rwnx_hw)
 #ifdef AICWF_USB_SUPPORT
 /* Cancel the scan and wait for the answer: with a buffer for it, the queue waits for the commands before this one too.
  * A command that was never sent, as the bus was down, or was dropped at teardown, also gives 0: the buffer then stays
- * as it was. */
+ * as it was. An answer other than 0 does not say that the scan has stopped: -EREMOTEIO. */
 static int rwnx_scan_cancel_sync(struct rwnx_hw *rwnx_hw)
 {
     struct scan_cancel_cfm cfm = { .status = 0xff };
@@ -1623,6 +1623,10 @@ static int rwnx_scan_cancel_sync(struct rwnx_hw *rwnx_hw)
 
     if (!err && cfm.status == 0xff)
         err = -EAGAIN;
+    else if (!err && cfm.status != CO_OK) {
+        printk(KERN_CRIT "aic8800: the firmware refused to cancel a scan: status %d\n", cfm.status);
+        err = -EREMOTEIO;
+    }
     return err;
 }
 #endif
@@ -1665,10 +1669,13 @@ static void rwnx_scan_watch_tick(struct work_struct *work)
             rwnx_hw->scanning = false;
     }
     /* Unanswered, the command manager takes no more commands: no scan can start before the device is set up again. */
-    if (!err || err == -ENOMEM || err == -EAGAIN)
+    if (!err || err == -ENOMEM || err == -EAGAIN || err == -EREMOTEIO)
         rwnx_hw->scan_cancelling = false;
     if ((err == -ENOMEM || err == -EAGAIN) && rwnx_hw->cfg_scan_request)  /* not sent: try again */
         mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_END_MS));
+    /* Refused: the scan may still end by itself. It stays pending, so that no other starts, and is cancelled again. */
+    if (err == -EREMOTEIO && rwnx_hw->cfg_scan_request)
+        mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_WATCH_MS));
     spin_unlock_bh(&rwnx_hw->cb_lock);
 #endif
 }
