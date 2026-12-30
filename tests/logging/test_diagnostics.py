@@ -44,6 +44,7 @@ PRELUDE = r'''
 
 static char message[256];
 static int calls;
+static int error_calls;
 static int printk(const char *format, ...)
     __attribute__((format(printf, 1, 2)));
 
@@ -56,6 +57,8 @@ static int printk(const char *format, ...)
     length = vsnprintf(message, sizeof(message), format, args);
     va_end(args);
     calls++;
+    if (message[0] == '\001' && message[1] == '3')
+        error_calls++;
     return length;
 }
 
@@ -76,6 +79,7 @@ SCAN_SERVICES = r'''
 
 struct wireless_dev { int unused; };
 struct cfg80211_scan_request { struct wireless_dev *wdev; };
+struct delayed_work { bool pending; };
 struct rwnx_plat { bool wait_disconnect_cb; };
 struct rwnx_vif {
     struct wireless_dev wdev;
@@ -87,6 +91,8 @@ struct rwnx_hw {
     struct rwnx_plat *plat;
     bool p2p_working;
     bool scanning;
+    bool scan_cancelling;
+    struct delayed_work scan_watch_work;
     int cb_lock;
     struct cfg80211_scan_request *scan_request;
     struct cfg80211_scan_request *cfg_scan_request;
@@ -95,10 +101,24 @@ struct wiphy { struct rwnx_hw *hw; };
 int testmode;
 static int submissions;
 static int submit_result;
+static int watch_starts;
+static int watch_cancels;
 
 static int atomic_read(const int *value) { return *value; }
 static void spin_lock_bh(int *lock) { assert((*lock)++ == 0); }
 static void spin_unlock_bh(int *lock) { assert(--(*lock) == 0); }
+static inline void rwnx_scan_watch_start(struct rwnx_hw *hw)
+{
+    watch_starts++;
+    hw->scan_watch_work.pending = true;
+}
+static inline bool cancel_delayed_work(struct delayed_work *work)
+{
+    bool pending = work->pending;
+    watch_cancels++;
+    work->pending = false;
+    return pending;
+}
 static int rwnx_send_check_p2p(struct cfg80211_scan_request *request)
 {
     (void)request;
@@ -163,6 +183,23 @@ int main(void)
         assert(submissions == 0);
     }
 
+#ifdef SCAN_WATCH
+    {
+        struct rwnx_plat plat = {0};
+        struct rwnx_hw hw = { .plat = &plat, .scan_cancelling = true };
+        struct rwnx_vif vif = { .type = NL80211_IFTYPE_STATION };
+        struct cfg80211_scan_request request = { .wdev = &vif.wdev };
+        struct wiphy wiphy = { .hw = &hw };
+
+        calls = 0;
+        submissions = 0;
+        assert(rwnx_cfg80211_scan(&wiphy, &request) == -EBUSY);
+        assert(calls == 0 && submissions == 0);
+        assert(hw.cfg_scan_request == NULL);
+        assert(hw.cb_lock == 0 && watch_starts == 0 && watch_cancels == 0);
+    }
+#endif
+
     struct rwnx_plat plat = {0};
     struct rwnx_hw hw = { .plat = &plat };
     struct rwnx_vif vif = { .type = NL80211_IFTYPE_STATION };
@@ -178,12 +215,20 @@ int main(void)
     assert(submissions == 1);
     assert(hw.cfg_scan_request == NULL && hw.scan_request == NULL);
     assert(hw.cb_lock == 0);
+#ifdef SCAN_WATCH
+    assert(watch_starts == 1 && watch_cancels == 1);
+    assert(!hw.scan_watch_work.pending);
+#endif
 
     submit_result = 0;
     assert(rwnx_cfg80211_scan(&wiphy, &request) == 0);
     assert(submissions == 2);
     assert(hw.cfg_scan_request == &request);
     assert(hw.cb_lock == 0);
+#ifdef SCAN_WATCH
+    assert(watch_starts == 2 && watch_cancels == 1);
+    assert(hw.scan_watch_work.pending);
+#endif
     return 0;
 }
 '''
@@ -201,11 +246,23 @@ int main(void)
     assert(calls == 0);
     assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
 
+    /* The real parser filters nondigits before the setter sees these values. */
+    char normalized[] = "loss_enable=0junk\nloss_value=2x\n";
+    rwnx_plat_userconfig_parsing(normalized, sizeof(normalized) - 1);
+    assert(calls == 0);
+    assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
+
     aicwf_dbg_level = LOGDEBUG;
     rwnx_plat_nvram_set_value("loss_enable", "0");
     rwnx_plat_nvram_set_value("loss_value", "2");
     assert(calls == 2);
     assert(strncmp(message, "\0017", 2) == 0);
+    assert(strstr(message, "unsupported legacy cmd: loss_value=2"));
+    assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
+
+    calls = 0;
+    rwnx_plat_userconfig_parsing(normalized, sizeof(normalized) - 1);
+    assert(calls == 2 && error_calls == 0);
     assert(strstr(message, "unsupported legacy cmd: loss_value=2"));
     assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
 
@@ -219,6 +276,14 @@ int main(void)
     rwnx_plat_nvram_set_value("loss_value", "9");
     assert(calls == 1);
     assert(strncmp(message, "\0013", 2) == 0);
+    assert(strstr(message, "invalid cmd: loss_value"));
+    assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
+
+    calls = 0;
+    error_calls = 0;
+    char unsupported[] = "loss_enable=1junk\nloss_value=8x\n";
+    rwnx_plat_userconfig_parsing(unsupported, sizeof(unsupported) - 1);
+    assert(calls == 2 && error_calls == 2);
     assert(strstr(message, "invalid cmd: loss_value"));
     assert(memcmp(&before, &userconfig_info, sizeof(before)) == 0);
 #endif
@@ -285,27 +350,29 @@ int main(void)
 '''
 
 
-class DiagnosticTests(unittest.TestCase):
-    def run_fixture(self, source):
-        compiler = shlex.split(os.environ.get("CC", "cc"))
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory) / "diagnostics.c"
-            executable = Path(directory) / "diagnostics"
-            fixture.write_text(PRELUDE + source)
-            subprocess.run(
-                compiler
-                + [
-                    "-std=gnu11", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(DRIVER), str(fixture), "-o", str(executable),
-                ],
-                check=True,
-            )
-            subprocess.run([str(executable)], check=True)
+def run_fixture(source):
+    compiler = shlex.split(os.environ.get("CC", "cc"))
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = Path(directory) / "diagnostics.c"
+        executable = Path(directory) / "diagnostics"
+        fixture.write_text(PRELUDE + source)
+        subprocess.run(
+            compiler
+            + [
+                "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(DRIVER), str(fixture), "-o", str(executable),
+            ],
+            check=True,
+        )
+        subprocess.run([str(executable)], check=True)
 
+
+class DiagnosticTests(unittest.TestCase):
     def test_scan_busy_diagnostics(self):
         source = (DRIVER / "rwnx_main.c").read_text()
         scan = function(source, "static int rwnx_cfg80211_scan(")
-        self.run_fixture(SCAN_SERVICES + scan + SCAN_CHECKS)
+        defines = "#define SCAN_WATCH\n" if "rwnx_scan_watch_start(" in scan else ""
+        run_fixture(defines + SCAN_SERVICES + scan + SCAN_CHECKS)
 
     def test_bundled_configuration_and_unknown_key(self):
         source = (DRIVER / "rwnx_platform.c").read_text()
@@ -332,14 +399,14 @@ class DiagnosticTests(unittest.TestCase):
         code += "\nstatic char bundled[] = " + json.dumps(bundled) + ";\n"
         if "loss_enable=" in bundled:
             code += "#define LEGACY_KEYS\n"
-        self.run_fixture(code + CONFIG_CHECKS)
+        run_fixture(code + CONFIG_CHECKS)
 
     def test_firmware_read_errors_remain_visible(self):
         source = (ROOT / "drivers/aic8800/aic_load_fw/aic_compat_8800d80.c").read_text()
         patch = function(source, "int aicwf_patch_config_8800d80(")
         start = patch.index("if ((ret = rwnx_send_dbg_mem_read_req(")
         failure = block(patch, start)
-        self.run_fixture(READ_SERVICES + failure + READ_CHECKS)
+        run_fixture(READ_SERVICES + failure + READ_CHECKS)
 
 
 if __name__ == "__main__":

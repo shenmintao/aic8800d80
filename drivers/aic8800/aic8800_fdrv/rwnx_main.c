@@ -3340,7 +3340,7 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
 
 	if(old_state == (int)RWNX_DRV_STATUS_DISCONNECTING ||
 		old_state == (int)RWNX_DRV_STATUS_CONNECTING) {
-		AICWFDBG(LOGERROR, "%s driver is disconnecting or connecting ,return it \r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s driver is disconnecting or connecting ,return it \r\n", __func__);
 		return 0;
 	}
 #endif
@@ -3487,7 +3487,7 @@ static int rwnx_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *dev,
     }
     
 	if(atomic_read(&rwnx_vif->drv_conn_state) == RWNX_DRV_STATUS_DISCONNECTING) {
-		AICWFDBG(LOGERROR, "%s wifi is disconnecting, return it:%d \r\n",
+		AICWFDBG(LOGDEBUG, "%s wifi is disconnecting, return it:%d \r\n",
 				__func__, reason_code);
 		return -EBUSY;
 	}

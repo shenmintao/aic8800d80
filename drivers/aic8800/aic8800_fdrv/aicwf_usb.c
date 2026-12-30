@@ -281,7 +281,10 @@ static void aicwf_usb_rx_complete(struct urb *urb)
     if(!usb_dev->rwnx_hw){
         aicwf_prealloc_rxbuff_free(rx_buff, &rx_priv->rxbuff_lock);
         aicwf_usb_rx_buf_put(usb_dev, usb_buf);
-        AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready \r\n");
+        if (urb->status)
+            AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready, status:%d\r\n", urb->status);
+        else
+            AICWFDBG(LOGDEBUG, "usb_dev->rwnx_hw is not ready \r\n");
         /* Data left from before the probe: keep receiving. After an error, don't: the device may be gone. */
         if (!urb->status)
             aicwf_usb_rx_submit_all_urb_(usb_dev);
@@ -359,7 +362,10 @@ static void aicwf_usb_rx_complete(struct urb *urb)
 	if(!usb_dev->rwnx_hw){
 		aicwf_dev_skb_free(skb);
         aicwf_usb_rx_buf_put(usb_dev, usb_buf);
-		AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready \r\n");
+        if (urb->status)
+            AICWFDBG(LOGERROR, "usb_dev->rwnx_hw is not ready, status:%d\r\n", urb->status);
+        else
+            AICWFDBG(LOGDEBUG, "usb_dev->rwnx_hw is not ready \r\n");
 		/* Data left from before the probe: keep receiving. After an error, don't: the device may be gone. */
 		if (!urb->status)
 			aicwf_usb_rx_submit_all_urb_(usb_dev);
