@@ -2988,6 +2988,11 @@ void rwnx_plat_nvram_set_value(char *command, char *value)
         userconfig_info.xtal_cap.xtal_cap = rwnx_atoi(value);
     } else if (!strcmp(command, "xtal_cap_fine")) {
         userconfig_info.xtal_cap.xtal_cap_fine = rwnx_atoi(value);
+    } else if ((!strcmp(command, "loss_enable") && !strcmp(value, "0")) ||
+               (!strcmp(command, "loss_value") && !strcmp(value, "2"))) {
+        /* Compare parsed values: the parser has already filtered the input.
+         * Only the inactive values bundled for MCU1 D80 are routine. */
+        AICWFDBG(LOGDEBUG, "unsupported legacy cmd: %s=%s\n", command, value);
     } else {
         AICWFDBG(LOGERROR, "invalid cmd: %s\n", command);
     }
