@@ -2579,7 +2579,7 @@ static struct wireless_dev *rwnx_virtual_interface_add(struct rwnx_hw *rwnx_hw,
     memcpy(vif->wdev.address, rwnx_hw->wiphy->perm_addr, ETH_ALEN);
     vif->wdev.address[0] |= 0x02;
     vif->wdev.address[0] ^= (vif_idx << 2);
-    AICWFDBG(LOGERROR, "p2p dev addr=%x %x %x %x %x %x\n", vif->wdev.address[0], vif->wdev.address[1], \
+    AICWFDBG(LOGDEBUG, "p2p dev addr=%x %x %x %x %x %x\n", vif->wdev.address[0], vif->wdev.address[1], \
         vif->wdev.address[2], vif->wdev.address[3], vif->wdev.address[4], vif->wdev.address[5]);
 
     return wdev;
@@ -2984,17 +2984,17 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
     RWNX_DBG(RWNX_FN_ENTRY_STR);
 
 	if(testmode){
-		AICWFDBG(LOGERROR, "%s in testmode return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s in testmode return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
 	if((int)atomic_read(&rwnx_vif->drv_conn_state) == (int)RWNX_DRV_STATUS_CONNECTING){
-		AICWFDBG(LOGERROR, "%s in connecting return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s in connecting return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
 	if(rwnx_hw->plat->wait_disconnect_cb == true){
-		AICWFDBG(LOGERROR, "%s wait usb disconnect return busy\r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s wait usb disconnect return busy\r\n", __func__);
 		return -EBUSY;
 	}
 
@@ -3007,7 +3007,7 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
 #endif
 
 	if (rwnx_hw->scanning) {
-		AICWFDBG(LOGERROR, "%s is scanning, abort\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s is scanning, abort\n", __func__);
     #if 0//AIDEN test
 		error =  rwnx_send_scanu_cancel_req(rwnx_hw, NULL);
 		if (error)
@@ -3340,7 +3340,7 @@ static int rwnx_cfg80211_connect(struct wiphy *wiphy, struct net_device *dev,
 
 	if(old_state == (int)RWNX_DRV_STATUS_DISCONNECTING ||
 		old_state == (int)RWNX_DRV_STATUS_CONNECTING) {
-		AICWFDBG(LOGERROR, "%s driver is disconnecting or connecting ,return it \r\n", __func__);
+		AICWFDBG(LOGDEBUG, "%s driver is disconnecting or connecting ,return it \r\n", __func__);
 		return 0;
 	}
 #endif
@@ -3487,7 +3487,7 @@ static int rwnx_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *dev,
     }
     
 	if(atomic_read(&rwnx_vif->drv_conn_state) == RWNX_DRV_STATUS_DISCONNECTING) {
-		AICWFDBG(LOGERROR, "%s wifi is disconnecting, return it:%d \r\n",
+		AICWFDBG(LOGDEBUG, "%s wifi is disconnecting, return it:%d \r\n",
 				__func__, reason_code);
 		return -EBUSY;
 	}
