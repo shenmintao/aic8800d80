@@ -23,9 +23,9 @@ inactive bundled entries with parsed values `loss_enable=0` and `loss_value=2`
 remain diagnostics and do not change configuration values. The existing parser
 filters non-numeric characters before the setter compares values, so file text
 such as `loss_enable=0junk` and `loss_value=2x` takes the same ignored path. Tests
-cover that boundary and confirm unsupported parsed values such as `1junk` and
-`8x` still produce errors. This change does not add raw-input validation or
-change the parser or firmware configuration.
+cover that boundary and confirm raw values `1junk` and `8x` become unsupported
+parsed values `1` and `8`, which still produce errors. This change does not add
+raw-input validation or change the parser or firmware configuration.
 
 The retry fixtures run the real early USB receive callback prefixes with RX
 preallocation on and off. Twenty successful completions before initialization
