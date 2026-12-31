@@ -4322,27 +4322,33 @@ static int rwnx_cfg80211_change_station(struct wiphy *wiphy,
 /* An AP started while a STA on the same chip joins can stop the firmware (the DC: the join's scan, or the next
  * SM_DISCONNECT_REQ, never answered). So, on the DC, an AP start waits, at most AP_START_WAIT_MAX_MS, while a STA is
  * connecting or roaming, and for AP_START_JOIN_SETTLE_MS after its connect indication. Only the STA's key installation,
- * which needs the wiphy lock held here, waits with it: its EAPOL frames go through the data path. */
+ * which needs the wiphy lock held here, waits with it: its EAPOL frames go through the data path. While user space
+ * authenticates a STA (WPA3), which needs that lock at every step, the AP start doesn't wait at all. */
 #define AP_START_JOIN_SETTLE_MS	3000
 #define AP_START_WAIT_MAX_MS	8000
 
 static bool rwnx_sta_joining(struct rwnx_hw *rwnx_hw)
 {
     struct rwnx_vif *vif;
+    bool joining;
 
 #ifdef AICWF_USB_SUPPORT
     if (rwnx_hw->usbdev->chipid != PRODUCT_ID_AIC8800DC)
         return false;
 #endif
+    joining = rwnx_hw->last_connect_ind &&
+              time_before64(get_jiffies_64(), rwnx_hw->last_connect_ind + msecs_to_jiffies(AP_START_JOIN_SETTLE_MS));
     list_for_each_entry(vif, &rwnx_hw->vifs, list) {
         int state = atomic_read(&vif->drv_conn_state);
 
-        if ((RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_STATION || RWNX_VIF_TYPE(vif) == NL80211_IFTYPE_P2P_CLIENT) &&
-            (state == (int)RWNX_DRV_STATUS_CONNECTING || state == (int)RWNX_DRV_STATUS_ROAMING))
-            return true;
+        if ((RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_STATION && RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_P2P_CLIENT) ||
+            (state != (int)RWNX_DRV_STATUS_CONNECTING && state != (int)RWNX_DRV_STATUS_ROAMING))
+            continue;
+        if (vif->sta.external_auth)
+            return false;
+        joining = true;
     }
-    return rwnx_hw->last_connect_ind &&
-           time_before64(get_jiffies_64(), rwnx_hw->last_connect_ind + msecs_to_jiffies(AP_START_JOIN_SETTLE_MS));
+    return joining;
 }
 
 /**
