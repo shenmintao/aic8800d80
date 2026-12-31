@@ -32,9 +32,19 @@ extern int aicwf_sdio_writeb(struct aic_sdio_dev *sdiodev, uint regaddr, u8 val)
 
 void rwnx_cmd_free(struct rwnx_cmd *cmd);
 
-static void cmd_dump(const struct rwnx_cmd *cmd)
+/* The adapter's own device, so that a message says which of several adapters it is about. */
+static struct device *cmd_mgr_dev(struct rwnx_cmd_mgr *cmd_mgr)
 {
-    printk(KERN_CRIT "tkn[%d]  flags:%04x  result:%3d  cmd:%4d-%-24s - reqcfm(%4d-%-s)\n",
+#ifdef AICWF_SDIO_SUPPORT
+    return container_of(cmd_mgr, struct aic_sdio_dev, cmd_mgr)->dev;
+#else
+    return container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr)->dev;
+#endif
+}
+
+static void cmd_dump(struct rwnx_cmd_mgr *cmd_mgr, const struct rwnx_cmd *cmd)
+{
+    dev_crit(cmd_mgr_dev(cmd_mgr), "tkn[%d]  flags:%04x  result:%3d  cmd:%4d-%-24s - reqcfm(%4d-%-s)\n",
            cmd->tkn, cmd->flags, cmd->result, cmd->id, RWNX_ID2STR(cmd->id),
            cmd->reqid, cmd->reqid != (lmac_msg_id_t)-1 ? RWNX_ID2STR(cmd->reqid) : "none");
 }
@@ -113,7 +123,7 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
 
     if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
         if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
-            printk(KERN_CRIT"cmd queue crashed\n");
+            dev_crit(cmd_mgr_dev(cmd_mgr), "cmd queue crashed\n");
         kfree(cmd->a2e_msg);
         cmd->result = -EPIPE;
         spin_unlock_bh(&cmd_mgr->lock);
@@ -123,7 +133,7 @@ int cmd_mgr_queue_force_defer(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd
     #ifndef CONFIG_RWNX_FHOST
     if (!list_empty(&cmd_mgr->cmds)) {
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
-            printk(KERN_CRIT"Too many cmds (%d) already queued\n",
+            dev_crit(cmd_mgr_dev(cmd_mgr), "Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
             kfree(cmd->a2e_msg);
             cmd->result = -ENOMEM;
@@ -181,7 +191,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 			spin_lock_bh(&cmd_mgr->lock);
 			if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
 				if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
-					AICWFDBG(LOGERROR, "cmd queue crashed\n");
+					dev_crit(cmd_mgr_dev(cmd_mgr), "cmd queue crashed\n");
 				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
@@ -191,10 +201,10 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
             if(!empty) {
                 spin_unlock_bh(&cmd_mgr->lock);
                 if(in_softirq()) {
-                    printk("in_softirq:check cmdqueue empty\n");
+                    dev_warn(cmd_mgr_dev(cmd_mgr), "in_softirq:check cmdqueue empty\n");
                     mdelay(10);
                 } else {
-                    printk("check cmdqueue empty\n");
+                    dev_warn(cmd_mgr_dev(cmd_mgr), "check cmdqueue empty\n");
                     msleep(50);
                 }
             }
@@ -203,7 +213,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
 			spin_lock_bh(&cmd_mgr->lock);
 			if (cmd_mgr->state != RWNX_CMD_MGR_STATE_INITED) {
 				if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED)
-					printk(KERN_CRIT"cmd queue crashed\n");
+					dev_crit(cmd_mgr_dev(cmd_mgr), "cmd queue crashed\n");
 				kfree(cmd->a2e_msg);
 				cmd->result = -EPIPE;
 				spin_unlock_bh(&cmd_mgr->lock);
@@ -216,7 +226,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         struct rwnx_cmd *last;
 
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
-            printk(KERN_CRIT"Too many cmds (%d) already queued\n",
+            dev_crit(cmd_mgr_dev(cmd_mgr), "Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
             kfree(cmd->a2e_msg);
             cmd->result = -ENOMEM;
@@ -302,7 +312,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         #else
         unsigned long tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS/*AIDEN workaround* cmd_mgr->queue_sz*/);
         if (!wait_for_completion_killable_timeout(&cmd->complete, tout)) {
-            printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__,cmd_mgr->queue_sz);
+            dev_crit(cmd_mgr_dev(cmd_mgr), "%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__,cmd_mgr->queue_sz);
         #ifdef AICWF_SDIO_SUPPORT
             ret = aicwf_sdio_writeb(sdiodev, SDIOWIFI_WAKEUP_REG, 2);
             if (ret < 0) {
@@ -310,7 +320,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
             }
         #endif
 
-            cmd_dump(cmd);
+            cmd_dump(cmd_mgr, cmd);
             cmd_timeout(cmd_mgr, cmd);
             /* The sender returns this slot on queue errors. */
             ret = -ETIMEDOUT;
@@ -344,7 +354,7 @@ static int cmd_mgr_llind(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         if (!acked) {
             if (cur->tkn == cmd->tkn) {
                 if (WARN_ON_ONCE(cur != cmd)) {
-                    cmd_dump(cmd);
+                    cmd_dump(cmd_mgr, cmd);
                 }
                 acked = cur;
                 continue;
@@ -419,8 +429,8 @@ void cmd_mgr_task_process(struct work_struct *work)
 
             tout = msecs_to_jiffies(RWNX_80211_CMD_TIMEOUT_MS * cmd_mgr->queue_sz);
             if (!wait_for_completion_killable_timeout(&next->complete, tout)) {
-                printk(KERN_CRIT"%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__, cmd_mgr->queue_sz);
-                cmd_dump(next);
+                dev_crit(cmd_mgr_dev(cmd_mgr), "%s cmd timed-out cmd_mgr->queue_sz:%d\n", __func__, cmd_mgr->queue_sz);
+                cmd_dump(cmd_mgr, next);
                 cmd_timeout(cmd_mgr, next);
             } else {
                 spin_lock_bh(&cmd_mgr->lock);
@@ -522,7 +532,7 @@ static void cmd_mgr_print(struct rwnx_cmd_mgr *cmd_mgr)
              cmd_mgr->queue_sz, cmd_mgr->max_queue_sz,
              cmd_mgr->next_tkn);
     list_for_each_entry(cur, &cmd_mgr->cmds, list) {
-        cmd_dump(cur);
+        cmd_dump(cmd_mgr, cur);
     }
     spin_unlock_bh(&cmd_mgr->lock);
 }

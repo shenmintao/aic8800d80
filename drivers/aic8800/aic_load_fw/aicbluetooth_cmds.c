@@ -19,9 +19,15 @@
 
 //extern int aicwf_sdio_writeb(struct aic_sdio_dev *sdiodev, uint regaddr, u8 val);
 
-static void cmd_dump(const struct rwnx_cmd *cmd)
+/* The adapter's own device, so that a message says which of several adapters it is about. */
+static struct device *cmd_mgr_dev(struct rwnx_cmd_mgr *cmd_mgr)
 {
-    printk(KERN_CRIT "tkn[%d]  flags:%04x  result:%3d  cmd:%4d - reqcfm(%4d)\n",
+    return container_of(cmd_mgr, struct aic_usb_dev, cmd_mgr)->dev;
+}
+
+static void cmd_dump(struct rwnx_cmd_mgr *cmd_mgr, const struct rwnx_cmd *cmd)
+{
+    dev_crit(cmd_mgr_dev(cmd_mgr), "tkn[%d]  flags:%04x  result:%3d  cmd:%4d - reqcfm(%4d)\n",
            cmd->tkn, cmd->flags, cmd->result, cmd->id, cmd->reqid);
 }
 
@@ -52,7 +58,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
     spin_lock_bh(&cmd_mgr->lock);
 
     if (cmd_mgr->state == RWNX_CMD_MGR_STATE_CRASHED) {
-        printk(KERN_CRIT"cmd queue crashed\n");
+        dev_crit(cmd_mgr_dev(cmd_mgr), "cmd queue crashed\n");
         ret = -EPIPE;
         goto reject;
     }
@@ -61,7 +67,7 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
         struct rwnx_cmd *last;
 
         if (cmd_mgr->queue_sz == cmd_mgr->max_queue_sz) {
-            printk(KERN_CRIT"Too many cmds (%d) already queued\n",
+            dev_crit(cmd_mgr_dev(cmd_mgr), "Too many cmds (%d) already queued\n",
                    cmd_mgr->max_queue_sz);
             ret = -ENOMEM;
             goto reject;
@@ -106,8 +112,8 @@ static int cmd_mgr_queue(struct rwnx_cmd_mgr *cmd_mgr, struct rwnx_cmd *cmd)
                 cmd_mgr->state = RWNX_CMD_MGR_STATE_CRASHED;
                 cmd->result = left ? left : -ETIMEDOUT;
                 if (!left) {
-                    printk(KERN_CRIT"cmd timed-out\n");
-                    cmd_dump(cmd);
+                    dev_crit(cmd_mgr_dev(cmd_mgr), "cmd timed-out\n");
+                    cmd_dump(cmd_mgr, cmd);
                 }
                 cmd_complete(cmd_mgr, cmd);
             }
@@ -192,7 +198,7 @@ static void cmd_mgr_print(struct rwnx_cmd_mgr *cmd_mgr)
              cmd_mgr->queue_sz, cmd_mgr->max_queue_sz,
              cmd_mgr->next_tkn);
     list_for_each_entry(cur, &cmd_mgr->cmds, list) {
-        cmd_dump(cur);
+        cmd_dump(cmd_mgr, cur);
     }
     spin_unlock_bh(&cmd_mgr->lock);
 }
