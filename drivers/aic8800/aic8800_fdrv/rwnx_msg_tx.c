@@ -3838,10 +3838,12 @@ int rwnx_send_sm_connect_req(struct rwnx_hw *rwnx_hw,
 		req->chan.freq,
 		req->auth_type);
 
+    /* Watched from before the send: the indication, which ends the watch, can come before this thread runs again. */
+    aicwf_join_watch_start(rwnx_hw);
     /* Send the SM_CONNECT_REQ message to LMAC FW */
     err = rwnx_send_msg(rwnx_hw, req, 1, SM_CONNECT_CFM, cfm);
-    if (!err && (!cfm || !cfm->status))
-        aicwf_join_watch_start(rwnx_hw);
+    if (err || (cfm && cfm->status))
+        aicwf_join_watch_stop(rwnx_hw);
     return err;
 
 invalid_param:

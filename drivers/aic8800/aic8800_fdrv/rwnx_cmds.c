@@ -275,7 +275,7 @@ again:
         schedule_delayed_work(&usbdev->join_watch_work, msecs_to_jiffies(JOIN_WATCH_MS));
 }
 
-/* A connect the firmware has taken (SM_CONNECT_CFM, status 0): watched until its indication. */
+/* A connect about to be sent: watched until its indication, or until the firmware refuses it. */
 void aicwf_join_watch_start(struct rwnx_hw *rwnx_hw)
 {
     struct aic_usb_dev *usbdev = rwnx_hw->usbdev;
