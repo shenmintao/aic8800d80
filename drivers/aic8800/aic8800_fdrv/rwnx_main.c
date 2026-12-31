@@ -1553,6 +1553,7 @@ static bool rwnx_scan_end_locked(struct rwnx_hw *rwnx_hw, bool aborted)
     cfg80211_scan_done(rwnx_hw->cfg_scan_request, aborted);
 #endif
     rwnx_hw->cfg_scan_request = NULL;
+    cancel_delayed_work(&rwnx_hw->scan_watch_work);
     return true;
 }
 
@@ -1581,6 +1582,102 @@ bool rwnx_scan_end(struct rwnx_hw *rwnx_hw, struct wireless_dev *wdev, bool abor
         ended = rwnx_scan_end_locked(rwnx_hw, aborted);
     spin_unlock_bh(&rwnx_hw->cb_lock);
     return ended;
+}
+
+/* The AIC8800DC's firmware can stop on one channel during a scan. The scan's end is an event no command waits for, so
+ * nothing times out, and every later scan is refused as busy. Cancel a scan that has not ended after SCAN_WATCH_MS. A
+ * working firmware answers and the scan ends; if the end itself was lost, it is ended here. A stalled firmware leaves
+ * the cancel unanswered, which is then an ordinary command timeout.
+ * A scan's end does not say which scan it belongs to, so no other starts until this one's can not come any more. */
+#define SCAN_WATCH_MS	20000
+#define SCAN_END_MS	1000
+
+/* With the request, under cb_lock: the deadline is always that of the scan under way. On the freezable queue, a cancel
+ * under way is finished before the device is suspended, and none starts until it is back. */
+void rwnx_scan_watch_start(struct rwnx_hw *rwnx_hw)
+{
+#ifdef AICWF_USB_SUPPORT
+    lockdep_assert_held(&rwnx_hw->cb_lock);
+    if (rwnx_hw->usbdev->chipid != PRODUCT_ID_AIC8800DC)
+        return;
+    rwnx_hw->scan_deadline = jiffies + msecs_to_jiffies(SCAN_WATCH_MS);
+    mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_WATCH_MS));
+#endif
+}
+
+/* Before reception stops, while a cancel under way can still be answered. */
+void rwnx_scan_watch_stop(struct rwnx_hw *rwnx_hw)
+{
+    if (rwnx_hw)
+        cancel_delayed_work_sync(&rwnx_hw->scan_watch_work);
+}
+
+#ifdef AICWF_USB_SUPPORT
+/* Cancel the scan and wait for the answer: with a buffer for it, the queue waits for the commands before this one too.
+ * A command that was never sent, as the bus was down, or was dropped at teardown, also gives 0: the buffer then stays
+ * as it was. An answer other than 0 does not say that the scan has stopped: -EREMOTEIO. */
+static int rwnx_scan_cancel_sync(struct rwnx_hw *rwnx_hw)
+{
+    struct scan_cancel_cfm cfm = { .status = 0xff };
+    int err = rwnx_send_scanu_cancel_req(rwnx_hw, &cfm);
+
+    if (!err && cfm.status == 0xff)
+        err = -EAGAIN;
+    else if (!err && cfm.status != CO_OK) {
+        printk(KERN_CRIT "aic8800: the firmware refused to cancel a scan: status %d\n", cfm.status);
+        err = -EREMOTEIO;
+    }
+    return err;
+}
+#endif
+
+static void rwnx_scan_watch_tick(struct work_struct *work)
+{
+#ifdef AICWF_USB_SUPPORT
+    struct rwnx_hw *rwnx_hw = container_of(to_delayed_work(work), struct rwnx_hw, scan_watch_work);
+    unsigned int waited;
+    int err;
+
+    /* This work can start just as its scan ends and another begins: that one is not overdue, and has queued it again.
+     * From here until scan_cancelling is cleared no other scan starts, so the cancel can only meet this one. */
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    if (!rwnx_hw->cfg_scan_request || time_before(jiffies, rwnx_hw->scan_deadline) ||
+        rwnx_hw->usbdev->state != USB_UP_ST) {
+        if (rwnx_hw->cfg_scan_request && rwnx_hw->usbdev->state != USB_UP_ST)  /* not up: look again */
+            mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_END_MS));
+        spin_unlock_bh(&rwnx_hw->cb_lock);
+        return;
+    }
+    rwnx_hw->scan_cancelling = true;
+    rwnx_hw->scan_end_seen = false;
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+
+    printk(KERN_CRIT "aic8800: a scan has not ended in %d s: cancelling it\n", SCAN_WATCH_MS / 1000);
+    err = rwnx_scan_cancel_sync(rwnx_hw);
+    for (waited = 0; !err && !smp_load_acquire(&rwnx_hw->scan_end_seen) && waited < SCAN_END_MS; waited += 50)
+        msleep(50);
+    /* Messages come in order: once a second cancel is answered, an end sent before it has been handled. */
+    if (!err && !smp_load_acquire(&rwnx_hw->scan_end_seen))
+        err = rwnx_scan_cancel_sync(rwnx_hw);
+
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    if (!err && rwnx_hw->usbdev->state == USB_UP_ST && rwnx_scan_end_locked(rwnx_hw, true)) {
+        printk(KERN_CRIT "aic8800: the scan's end was lost: ending it as aborted\n");
+#ifdef CONFIG_USE_WIRELESS_EXT
+        if (!rwnx_hw->wext_scan)
+#endif
+            rwnx_hw->scanning = false;
+    }
+    /* Unanswered, the command manager takes no more commands: no scan can start before the device is set up again. */
+    if (!err || err == -ENOMEM || err == -EAGAIN || err == -EREMOTEIO)
+        rwnx_hw->scan_cancelling = false;
+    if ((err == -ENOMEM || err == -EAGAIN) && rwnx_hw->cfg_scan_request)  /* not sent: try again */
+        mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_END_MS));
+    /* Refused: the scan may still end by itself. It stays pending, so that no other starts, and is cancelled again. */
+    if (err == -EREMOTEIO && rwnx_hw->cfg_scan_request)
+        mod_delayed_work(system_freezable_wq, &rwnx_hw->scan_watch_work, msecs_to_jiffies(SCAN_WATCH_MS));
+    spin_unlock_bh(&rwnx_hw->cb_lock);
+#endif
 }
 
 /**
@@ -3031,13 +3128,19 @@ static int rwnx_cfg80211_scan(struct wiphy *wiphy,
     }
 #endif
     spin_lock_bh(&rwnx_hw->cb_lock);
+    if (rwnx_hw->scan_cancelling) {
+        spin_unlock_bh(&rwnx_hw->cb_lock);
+        return -EBUSY;
+    }
     rwnx_hw->cfg_scan_request = request;
+    rwnx_scan_watch_start(rwnx_hw);
     spin_unlock_bh(&rwnx_hw->cb_lock);
     if ((error = rwnx_send_scanu_req(rwnx_hw, rwnx_vif, request))) {
         spin_lock_bh(&rwnx_hw->cb_lock);
-        if (rwnx_hw->cfg_scan_request == request)
+        if (rwnx_hw->cfg_scan_request == request) {
             rwnx_hw->cfg_scan_request = NULL;
-        else
+            cancel_delayed_work(&rwnx_hw->scan_watch_work);
+        } else
             error = 0;  /* its end came all the same, and cfg80211 has it */
         spin_unlock_bh(&rwnx_hw->cb_lock);
         return error;
@@ -9371,6 +9474,7 @@ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
     /* The TX queues, mu_group and tx_lock now exist; rwnx_task may process the queues. */
     smp_store_release(&rwnx_hw->task_ready, true);
     spin_lock_init(&rwnx_hw->cb_lock);
+    INIT_DELAYED_WORK(&rwnx_hw->scan_watch_work, rwnx_scan_watch_tick);
 
 	INIT_WORK(&rwnx_hw->apmStalossWork, apm_staloss_work_process);
 	rwnx_hw->apmStaloss_wq = create_singlethread_workqueue("apmStaloss_wq");
@@ -9742,6 +9846,7 @@ err_debugfs:
 if(rwnx_hw->wiphy){
     wiphy_unregister(rwnx_hw->wiphy);
 }
+    cancel_delayed_work_sync(&rwnx_hw->scan_watch_work);
 err_register_wiphy:
 err_lmac_reqs:
     AICWFDBG(LOGERROR, "err_lmac_reqs\n");
@@ -9849,6 +9954,8 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
 	}
     /* Waits for a cancelled CSA's work that was already running when the AP stopped. */
     destroy_workqueue(rwnx_hw->csa_wq);
+    /* No scan can start any more. */
+    cancel_delayed_work_sync(&rwnx_hw->scan_watch_work);
     rwnx_cmd_mgr_quiesce(rwnx_hw->cmd_mgr);
     rwnx_radar_detection_deinit(&rwnx_hw->radar);
     rwnx_platform_off(rwnx_hw, NULL);

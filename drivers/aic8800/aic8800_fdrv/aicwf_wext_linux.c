@@ -10,6 +10,7 @@
 #include "rwnx_msg_tx.h"
 #include "aicwf_wext_linux.h"
 #include "rwnx_defs.h"
+#include "rwnx_main.h"
 
 #define WLAN_CAPABILITY_ESS		(1<<0)
 #define WLAN_CAPABILITY_IBSS	(1<<1)
@@ -967,6 +968,16 @@ static int aicwf_set_scan(struct net_device *dev, struct iw_request_info *a,
 		printk("aic_wiphy error \r\n");
 
 	}
+
+    /* This cancels a scan under way itself: put the watchdog off, so that it does not do so at the same time. */
+    spin_lock_bh(&rwnx_hw->cb_lock);
+    if (rwnx_hw->scan_cancelling) {
+        spin_unlock_bh(&rwnx_hw->cb_lock);
+        return -EBUSY;
+    }
+    if (rwnx_hw->cfg_scan_request)
+        rwnx_scan_watch_start(rwnx_hw);
+    spin_unlock_bh(&rwnx_hw->cb_lock);
 
     if (rwnx_hw->wext_scan || rwnx_hw->scanning) {
         AICWFDBG(LOGINFO, "is scanning, abort\n");

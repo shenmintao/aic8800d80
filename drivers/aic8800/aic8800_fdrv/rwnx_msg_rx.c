@@ -692,6 +692,8 @@ static inline int rwnx_rx_scanu_start_cfm(struct rwnx_hw *rwnx_hw,
 
     rwnx_hw->scan_request = NULL;
     rwnx_hw->scanning = 0;
+    /* Last: the watchdog lets the next scan start once it sees this. */
+    smp_store_release(&rwnx_hw->scan_end_seen, true);
 
     return 0;
 }

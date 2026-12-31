@@ -20,6 +20,7 @@
 #include "aicwf_txrxif.h"
 #include "rwnx_platform.h"
 #include "rwnx_defs.h"
+#include "rwnx_main.h"
 #include "rwnx_msg_rx.h"
 #include "rwnx_rx.h"
 #include "aicwf_rx_prealloc.h"
@@ -232,6 +233,8 @@ void aicwf_bus_deinit(struct device *dev)
     bus_if = dev_get_drvdata(dev);
 #ifdef AICWF_USB_SUPPORT
     usb = bus_if->bus_priv.usb;
+    if (usb->plat && usb->plat->enabled)
+        rwnx_scan_watch_stop(usb->rwnx_hw);
     aicwf_usb_stop_rx(usb);
 
     /* This adapter's own state: another may have been probed, or taken down, since. */
