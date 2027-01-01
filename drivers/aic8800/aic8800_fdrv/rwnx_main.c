@@ -4319,6 +4319,38 @@ static int rwnx_cfg80211_change_station(struct wiphy *wiphy,
     return 0;
 }
 
+/* An AP started while a STA on the same chip joins can stop the firmware (the DC: the join's scan, or the next
+ * SM_DISCONNECT_REQ, never answered). So, on the DC, an AP start waits, at most AP_START_WAIT_MAX_MS, while a STA is
+ * connecting or roaming, and for AP_START_JOIN_SETTLE_MS after its connect indication. Only the STA's key installation,
+ * which needs the wiphy lock held here, waits with it: its EAPOL frames go through the data path. While user space
+ * authenticates a STA (WPA3), which needs that lock at every step, the AP start doesn't wait at all. */
+#define AP_START_JOIN_SETTLE_MS	3000
+#define AP_START_WAIT_MAX_MS	8000
+
+static bool rwnx_sta_joining(struct rwnx_hw *rwnx_hw)
+{
+    struct rwnx_vif *vif;
+    bool joining;
+
+#ifdef AICWF_USB_SUPPORT
+    if (rwnx_hw->usbdev->chipid != PRODUCT_ID_AIC8800DC)
+        return false;
+#endif
+    joining = rwnx_hw->last_connect_ind &&
+              time_before64(get_jiffies_64(), rwnx_hw->last_connect_ind + msecs_to_jiffies(AP_START_JOIN_SETTLE_MS));
+    list_for_each_entry(vif, &rwnx_hw->vifs, list) {
+        int state = atomic_read(&vif->drv_conn_state);
+
+        if ((RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_STATION && RWNX_VIF_TYPE(vif) != NL80211_IFTYPE_P2P_CLIENT) ||
+            (state != (int)RWNX_DRV_STATUS_CONNECTING && state != (int)RWNX_DRV_STATUS_ROAMING))
+            continue;
+        if (vif->sta.external_auth)
+            return false;
+        joining = true;
+    }
+    return joining;
+}
+
 /**
  * @start_ap: Start acting in AP mode defined by the parameters.
  */
@@ -4331,8 +4363,16 @@ static int rwnx_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *dev,
     struct rwnx_ipc_elem_var elem;
     struct rwnx_sta *sta;
     int error = 0;
+    unsigned int waited = 0;
 
     RWNX_DBG(RWNX_FN_ENTRY_STR);
+
+    while (waited < AP_START_WAIT_MAX_MS && rwnx_sta_joining(rwnx_hw)) {
+        msleep(100);
+        waited += 100;
+    }
+    if (waited)
+        printk(KERN_INFO "aic8800: the AP start waited %u ms for a STA's join\n", waited);
 
     INIT_WORK(&rwnx_vif->sta_probe.apmprobestaWork, apm_probe_sta_work_process);
     rwnx_vif->sta_probe.apmprobesta_wq = create_singlethread_workqueue("apmprobe_wq");
@@ -9093,6 +9133,17 @@ static int start_from_bootrom(struct rwnx_hw *rwnx_hw)
 
 
 int rwnx_ic_system_init(struct rwnx_hw *rwnx_hw){
+
+	/* A USB reset leaves the DC powered, and the firmware loaded afresh can hang at its first start. After a
+	 * reset for a stall, reboot the chip first: it leaves the bus, and the next probe starts it clean. */
+#ifdef AICWF_USB_SUPPORT
+	if (aicwf_reboot_chip_on_probe(rwnx_hw->usbdev->udev) &&
+	    rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8800DC &&
+	    !rwnx_send_reboot(rwnx_hw)) {
+		printk(KERN_CRIT "aic8800: rebooted the chip after the reset\n");
+		return -1;
+	}
+#endif
 
 	if(rwnx_hw->usbdev->chipid == PRODUCT_ID_AIC8801){
 		system_config(rwnx_hw);

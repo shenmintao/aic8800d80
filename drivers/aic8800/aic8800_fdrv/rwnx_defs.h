@@ -797,6 +797,7 @@ struct rwnx_hw {
     struct rwnx_survey_info survey[SCAN_CHANNEL_MAX];
     struct cfg80211_scan_request *scan_request;      /* the driver's own, for a WEXT or scheduled scan */
     struct cfg80211_scan_request *cfg_scan_request;  /* cfg80211's: under cb_lock, ended by rwnx_scan_end() alone */
+    u64 last_connect_ind;                       /* 64-bit jiffies of the last successful SM_CONNECT_IND; 0: none */
 #ifdef CONFIG_SCHED_SCAN
     struct cfg80211_sched_scan_request *sched_scan_req;
 #endif
