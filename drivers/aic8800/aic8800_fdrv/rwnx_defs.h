@@ -418,6 +418,8 @@ struct rwnx_vif {
     unsigned long drv_flags;
     atomic_t drv_conn_state;
 	spinlock_t conn_state_lock;
+    unsigned long disconnect_due;           /* jiffies: SM_DISCONNECT_IND overdue from here */
+    struct delayed_work disconnect_work;
     u8 drv_vif_index;           /* Identifier of the VIF in driver */
     u8 vif_index;               /* Identifier of the station in FW */
     u8 ch_index;                /* Channel context identifier */

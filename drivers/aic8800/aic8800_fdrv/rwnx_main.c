@@ -1352,6 +1352,9 @@ void netdev_br_init(struct net_device *netdev)
 }
 #endif /* CONFIG_BR_SUPPORT */
 
+/* Longer than the disconnect request itself may take (RWNX_80211_CMD_TIMEOUT_MS). */
+#define DISCONNECT_IND_MS   5000
+
 void rwnx_set_conn_state(struct rwnx_vif *vif, atomic_t *drv_conn_state, int state){
 	spin_lock_bh(&vif->conn_state_lock);
     if((int)atomic_read(drv_conn_state) != state){
@@ -1361,8 +1364,35 @@ void rwnx_set_conn_state(struct rwnx_vif *vif, atomic_t *drv_conn_state, int sta
             s_conn_state[state]);
         
         atomic_set(drv_conn_state, state);
+        if (state == (int)RWNX_DRV_STATUS_DISCONNECTING) {
+            vif->disconnect_due = jiffies + msecs_to_jiffies(DISCONNECT_IND_MS);
+            cancel_delayed_work(&vif->disconnect_work);
+            schedule_delayed_work(&vif->disconnect_work, msecs_to_jiffies(DISCONNECT_IND_MS));
+        }
     }
 	spin_unlock_bh(&vif->conn_state_lock);
+}
+
+/* Only wakes the thread that handles the firmware's messages: ending the disconnect there keeps it in turn with them. */
+static void rwnx_disconnect_overdue_work(struct work_struct *work)
+{
+    struct rwnx_vif *vif = container_of(to_delayed_work(work), struct rwnx_vif, disconnect_work);
+    struct aicwf_bus *bus_if;
+
+    if (atomic_read(&vif->drv_conn_state) != (int)RWNX_DRV_STATUS_DISCONNECTING)
+        return;
+#ifdef AICWF_SDIO_SUPPORT
+    bus_if = vif->rwnx_hw->sdiodev->bus_if;
+#else
+    bus_if = vif->rwnx_hw->usbdev->bus_if;
+#ifdef CONFIG_USB_MSG_IN_EP
+    if (vif->rwnx_hw->usbdev->msg_in_pipe) {
+        complete(&bus_if->msg_busrx_trgg);
+        return;
+    }
+#endif
+#endif
+    complete(&bus_if->busrx_trgg);
 }
 
 
@@ -1670,6 +1700,7 @@ static int rwnx_close(struct net_device *dev)
 		mdelay(35);//make sure firmware take affect
 		if (ret) {
 			AICWFDBG(LOGERROR, "scanu_cancel fail\n");
+			cancel_delayed_work_sync(&rwnx_vif->disconnect_work);
 			return ret;
 		}
     }
@@ -1723,6 +1754,8 @@ static int rwnx_close(struct net_device *dev)
         /* Initialize RoC element pointer to NULL, indicate that RoC can be started */
         rwnx_hw->roc_elem = NULL;
     }
+
+    cancel_delayed_work_sync(&rwnx_vif->disconnect_work);
 
     /* Ensure that we won't process disconnect ind */
     spin_lock_bh(&rwnx_hw->cb_lock);
@@ -2147,6 +2180,7 @@ static struct rwnx_vif *rwnx_interface_add(struct rwnx_hw *rwnx_hw,
     rwnx_hw->avail_idx_map &= ~BIT(vif_idx);
 
 	spin_lock_init(&vif->conn_state_lock);
+	INIT_DELAYED_WORK(&vif->disconnect_work, rwnx_disconnect_overdue_work);
 
     return vif;
 
